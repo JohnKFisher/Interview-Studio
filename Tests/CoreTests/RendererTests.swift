@@ -94,6 +94,38 @@ final class RendererTests: XCTestCase {
         XCTAssertThrowsError(try RenderOutputValidator().validate(wrongCodec, against: .rendererTest))
     }
 
+    func testRenderOutputValidatorAcceptsSharingProfileContract() throws {
+        let sharing = MediaInspectionResult(
+            url: URL(fileURLWithPath: "/tmp/share.mp4"),
+            durationSeconds: 10,
+            width: 1280,
+            height: 720,
+            frameRate: 30,
+            pixFmt: "yuv420p",
+            colorSpace: "bt709",
+            colorTransfer: "bt709",
+            colorPrimaries: "bt709",
+            hasAudio: true,
+            audioChannels: 2,
+            colorInfo: ColorInfo(isHDR: false, colorPrimaries: "bt709", transferFunction: "bt709", transferFlavor: .sdr, isDisplayP3Like: false),
+            codecName: "h264",
+            formatName: "mov,mp4,m4a,3gp,3g2,mj2",
+            videoProfile: "High",
+            videoLevel: 31,
+            videoCodecTag: "avc1",
+            videoTimeBase: "1/30",
+            sampleAspectRatio: "1:1",
+            audioCodecName: "aac",
+            audioSampleRate: 48_000,
+            audioSampleFormat: "fltp",
+            audioChannelLayout: "stereo",
+            audioTimeBase: "1/48000",
+            streamCount: 2
+        )
+
+        XCTAssertNoThrow(try RenderOutputValidator().validate(sharing, against: .shareSDR720p30, expectedDurationSeconds: 10))
+    }
+
     func testChunkingPolicyFlushesBeforeProjectedOverflow() {
         let policy = RenderChunkingPolicy(targetDurationSeconds: 60)
 

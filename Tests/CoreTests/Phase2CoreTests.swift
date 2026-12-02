@@ -750,11 +750,200 @@ final class Phase2CoreTests: XCTestCase {
         try RecordingFirstWorkflow.assign(candidateID: candidate.id, to: "memory", in: &session)
         XCTAssertEqual(session.answers["memory"]?.assignedCandidateID, candidate.id)
         XCTAssertThrowsError(try RecordingFirstWorkflow.assign(candidateID: candidate.id, to: "color", in: &session))
+        XCTAssertFalse(RecordingFirstWorkflow.readiness(for: session, requiredQuestionKeys: ["memory"]).isReady)
+
+        session.candidates[0].refinedBoundaries = .init(
+            visibleStart: .microseconds(1_000_000), visibleEnd: .microseconds(3_000_000),
+            safeLeadingStart: .zero, safeTrailingEnd: .microseconds(5_000_000), confidence: 0.9
+        )
         XCTAssertTrue(RecordingFirstWorkflow.readiness(for: session, requiredQuestionKeys: ["memory"]).isReady)
 
         let warnings = try session.lockWithWarnings()
         XCTAssertTrue(warnings.isEmpty)
         XCTAssertEqual(session.lifecycle, .locked)
+    }
+
+    func testRecordingFirstAssignmentCanPrecedeRefinementAndReadinessBlocksUntilApproval() throws {
+        let recording = SourceRecording(
+            ageKey: "age_5", ageLabel: "5 Years Old", packageRelativePath: "Source Recordings/clip.mov",
+            originalFilename: "clip.mov", importSource: .finder, order: 0, recordingNumber: 1,
+            mediaSignature: .init(byteCount: 10, sha256: "hash", durationMicroseconds: 10_000_000)
+        )
+        var session = InterviewSession(workflowKind: .recordingFirstV1, ageKey: "age_5", ageLabel: "5 Years Old", ageSortValue: 5, recordings: [recording])
+        let candidate = AnswerCandidate(
+            sourceRecordingID: recording.id, recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: .microseconds(2_000_000), answerEnd: .microseconds(4_000_000)),
+            retainedSegments: [CandidateSegment(start: .microseconds(2_000_000), end: .microseconds(4_000_000))]
+        )
+        session.candidates = [candidate]
+
+        try RecordingFirstWorkflow.assign(candidateID: candidate.id, to: "memory", in: &session)
+        XCTAssertEqual(session.answers["memory"]?.state, .inProgress)
+        XCTAssertEqual(session.candidates[0].reviewState, .inProgress)
+        XCTAssertTrue(RecordingFirstWorkflow.readiness(for: session, requiredQuestionKeys: ["memory"]).blockers.contains { $0.contains("needs refinement") })
+
+        session.candidates[0].refinedBoundaries = .init(
+            visibleStart: .microseconds(2_000_000), visibleEnd: .microseconds(4_000_000),
+            safeLeadingStart: .microseconds(0), safeTrailingEnd: .microseconds(6_000_000), confidence: 0.9
+        )
+        session.candidates[0].reviewState = .approved
+        XCTAssertTrue(RecordingFirstWorkflow.readiness(for: session, requiredQuestionKeys: ["memory"]).isReady)
+    }
+
+    func testRecordingFirstUnrefinedPreviewAddsDefaultContextWithoutPersistingBoundaries() throws {
+        let candidate = AnswerCandidate(
+            sourceRecordingID: UUID(), recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: .microseconds(5_000_000), answerEnd: .microseconds(10_000_000)),
+            retainedSegments: [CandidateSegment(start: .microseconds(5_000_000), end: .microseconds(10_000_000))]
+        )
+
+        let preview = RecordingFirstWorkflow.previewSegments(for: candidate, withBuffers: true, sourceDurationUS: 20_000_000)
+        XCTAssertEqual(preview.map { $0.start.microseconds }, [3_000_000])
+        XCTAssertEqual(preview.map { $0.end.microseconds }, [12_000_000])
+        XCTAssertNil(candidate.refinedBoundaries)
+    }
+
+    func testRecordingFirstProvisionalPreviewUsesRawIOContextEvenAfterRefinement() throws {
+        let candidate = AnswerCandidate(
+            sourceRecordingID: UUID(), recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: .microseconds(5_000_000), answerEnd: .microseconds(10_000_000)),
+            refinedBoundaries: .init(
+                visibleStart: .microseconds(6_000_000), visibleEnd: .microseconds(9_000_000),
+                safeLeadingStart: .microseconds(5_500_000), safeTrailingEnd: .microseconds(9_500_000), confidence: 0.9
+            ),
+            retainedSegments: [CandidateSegment(start: .microseconds(6_000_000), end: .microseconds(7_000_000))],
+            reviewState: .approved
+        )
+
+        let preview = RecordingFirstWorkflow.previewSegments(for: candidate, withBuffers: true, sourceDurationUS: 20_000_000, provisionalIOContext: true)
+        XCTAssertEqual(preview.map { $0.start.microseconds }, [3_000_000])
+        XCTAssertEqual(preview.map { $0.end.microseconds }, [12_000_000])
+    }
+
+    func testRecordingFirstPublicationBoundaryValidationRequiresSafeContextAroundVisibleRange() {
+        let candidate = AnswerCandidate(
+            sourceRecordingID: UUID(), recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: .microseconds(5_000_000), answerEnd: .microseconds(10_000_000)),
+            refinedBoundaries: .init(
+                visibleStart: .microseconds(5_000_000), visibleEnd: .microseconds(10_000_000),
+                safeLeadingStart: .microseconds(6_000_000), safeTrailingEnd: .microseconds(9_000_000), confidence: 0.9
+            ),
+            retainedSegments: [CandidateSegment(start: .microseconds(5_000_000), end: .microseconds(10_000_000))],
+            reviewState: .approved
+        )
+
+        XCTAssertFalse(RecordingFirstWorkflow.refinedBoundariesAreValid(for: candidate, sourceDurationUS: 20_000_000))
+    }
+
+    func testRecordingFirstReplacementLeavesPreviousCandidateUnassigned() throws {
+        let recording = SourceRecording(
+            ageKey: "age_5", ageLabel: "5 Years Old", packageRelativePath: "Source Recordings/clip.mov",
+            originalFilename: "clip.mov", importSource: .finder, order: 0, recordingNumber: 1,
+            mediaSignature: .init(byteCount: 10, sha256: "hash", durationMicroseconds: 20_000_000)
+        )
+        let first = AnswerCandidate(
+            sourceRecordingID: recording.id, recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: .microseconds(1_000_000), answerEnd: .microseconds(3_000_000)),
+            retainedSegments: [CandidateSegment(start: .microseconds(1_000_000), end: .microseconds(3_000_000))]
+        )
+        let second = AnswerCandidate(
+            sourceRecordingID: recording.id, recordingNumber: 1, clipNumber: 2,
+            rawMarkers: .init(answerStart: .microseconds(5_000_000), answerEnd: .microseconds(7_000_000)),
+            retainedSegments: [CandidateSegment(start: .microseconds(5_000_000), end: .microseconds(7_000_000))]
+        )
+        var session = InterviewSession(workflowKind: .recordingFirstV1, ageKey: "age_5", ageLabel: "5 Years Old", ageSortValue: 5, recordings: [recording], candidates: [first, second])
+        try RecordingFirstWorkflow.assign(candidateID: first.id, to: "memory", in: &session)
+        try RecordingFirstWorkflow.assign(candidateID: second.id, to: "memory", in: &session, replacing: true)
+        XCTAssertEqual(session.answers["memory"]?.assignedCandidateID, second.id)
+        XCTAssertEqual(session.candidates.first(where: { $0.id == first.id })?.reviewState, .unreviewed)
+        XCTAssertEqual(session.candidates.first(where: { $0.id == second.id })?.reviewState, .inProgress)
+    }
+
+    func testRecordingFirstMigrationPreservesApprovedBoundariesAndMakesDefaultPendingBoundariesProvisional() throws {
+        let recording = SourceRecording(
+            ageKey: "age_5", ageLabel: "5 Years Old", packageRelativePath: "Source Recordings/clip.mov",
+            originalFilename: "clip.mov", importSource: .finder, order: 0, recordingNumber: 1,
+            mediaSignature: .init(byteCount: 10, sha256: "hash", durationMicroseconds: 20_000_000)
+        )
+        let pending = AnswerCandidate(
+            sourceRecordingID: recording.id, recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: .microseconds(5_000_000), answerEnd: .microseconds(10_000_000)),
+            refinedBoundaries: try XCTUnwrap(RecordingFirstWorkflow.reviewBoundaries(visible: .init(start: .microseconds(5_000_000), end: .microseconds(10_000_000)), sourceDurationUS: 20_000_000)),
+            retainedSegments: [CandidateSegment(start: .microseconds(5_000_000), end: .microseconds(10_000_000))]
+        )
+        let approved = AnswerCandidate(
+            sourceRecordingID: recording.id, recordingNumber: 1, clipNumber: 2,
+            rawMarkers: .init(answerStart: .microseconds(11_000_000), answerEnd: .microseconds(15_000_000)),
+            refinedBoundaries: try XCTUnwrap(RecordingFirstWorkflow.reviewBoundaries(visible: .init(start: .microseconds(11_000_000), end: .microseconds(15_000_000)), sourceDurationUS: 20_000_000)),
+            retainedSegments: [CandidateSegment(start: .microseconds(11_000_000), end: .microseconds(15_000_000))],
+            reviewState: .approved
+        )
+        var session = InterviewSession(
+            workflowKind: .recordingFirstV1, ageKey: "age_5", ageLabel: "5 Years Old", ageSortValue: 5,
+            recordings: [recording], answers: ["memory": InterviewAnswer(questionKey: "memory", assignedCandidateID: pending.id, state: .complete)], candidates: [pending, approved]
+        )
+
+        XCTAssertTrue(RecordingFirstWorkflow.migrateAssignmentBeforeRefinement(&session))
+        XCTAssertNil(session.candidates[0].refinedBoundaries)
+        XCTAssertEqual(session.answers["memory"]?.state, .inProgress)
+        XCTAssertNotNil(session.candidates[1].refinedBoundaries)
+        XCTAssertEqual(session.candidates[1].reviewState, .approved)
+        XCTAssertFalse(RecordingFirstWorkflow.migrateAssignmentBeforeRefinement(&session))
+    }
+
+    func testRecordingFirstMigrationPreservesEditedVisibleRangeWhenHandlesWereReset() throws {
+        let start = MediaTime.microseconds(4_000_000)
+        let end = MediaTime.microseconds(10_000_000)
+        let candidate = AnswerCandidate(
+            sourceRecordingID: UUID(), recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: .microseconds(5_000_000), answerEnd: .microseconds(10_000_000)),
+            refinedBoundaries: try XCTUnwrap(RecordingFirstWorkflow.reviewBoundaries(
+                visible: .init(start: start, end: end), sourceDurationUS: 20_000_000
+            )),
+            retainedSegments: [CandidateSegment(start: start, end: end)],
+            reviewState: .inProgress
+        )
+        XCTAssertEqual(candidate.refinedBoundaries?.algorithmIdentifier, "recording-first-io-default")
+        XCTAssertFalse(candidate.refinedBoundaries?.manualOverride ?? true)
+        var session = InterviewSession(
+            workflowKind: .recordingFirstV1, ageKey: "age_5", ageLabel: "5 Years Old", ageSortValue: 5,
+            candidates: [candidate]
+        )
+
+        XCTAssertTrue(RecordingFirstWorkflow.migrateAssignmentBeforeRefinement(&session))
+        XCTAssertEqual(session.candidates[0].visibleRange, CandidateSegment(start: start, end: end))
+        XCTAssertEqual(session.candidates[0].retainedSegments, [CandidateSegment(start: start, end: end)])
+        XCTAssertNotNil(session.candidates[0].refinedBoundaries)
+    }
+
+    func testRecordingFirstMigrationPreservesDiscardedApprovedCandidateBoundaries() throws {
+        let visible = CandidateSegment(start: .microseconds(5_000_000), end: .microseconds(10_000_000))
+        let candidate = AnswerCandidate(
+            sourceRecordingID: UUID(), recordingNumber: 1, clipNumber: 1,
+            rawMarkers: .init(answerStart: visible.start, answerEnd: visible.end),
+            refinedBoundaries: try XCTUnwrap(RecordingFirstWorkflow.reviewBoundaries(
+                visible: visible, sourceDurationUS: 20_000_000
+            )),
+            retainedSegments: [visible],
+            reviewState: .discarded,
+            extensions: ["recording_first_previous_review_state": .string(CandidateReviewState.approved.rawValue)]
+        )
+        var session = InterviewSession(
+            workflowKind: .recordingFirstV1, ageKey: "age_5", ageLabel: "5 Years Old", ageSortValue: 5,
+            candidates: [candidate]
+        )
+
+        XCTAssertTrue(RecordingFirstWorkflow.migrateAssignmentBeforeRefinement(&session))
+        XCTAssertNotNil(session.candidates[0].refinedBoundaries)
+        XCTAssertEqual(session.candidates[0].reviewState, .discarded)
+        XCTAssertFalse(RecordingFirstWorkflow.migrateAssignmentBeforeRefinement(&session))
+
+        guard case .string(let priorState)? = session.candidates[0].extensions["recording_first_previous_review_state"] else {
+            return XCTFail("Expected the discarded candidate's prior review state to remain available.")
+        }
+        session.candidates[0].reviewState = try XCTUnwrap(CandidateReviewState(rawValue: priorState))
+        session.candidates[0].extensions.removeValue(forKey: "recording_first_previous_review_state")
+        XCTAssertNotNil(session.candidates[0].refinedBoundaries)
     }
 
     func testRecordingFirstReadinessBlocksMissingOrInvalidCandidateMedia() {

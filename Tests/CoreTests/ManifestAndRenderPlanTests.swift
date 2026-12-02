@@ -2,6 +2,61 @@
 import XCTest
 
 final class ManifestAndRenderPlanTests: XCTestCase {
+    func testDefaultDocumentUsesCompactDeliveryProfile() throws {
+        let workspace = try TestWorkspace.make()
+        let loaded = try QuestionGroupBuilder().loadProject(manifestURL: workspace.manifestURL, projectFolder: workspace.rootURL)
+        let document = ProjectDocument.makeDefault(for: loaded)
+
+        XCTAssertEqual(document.renderSettings.selectedExportProfileID, ExportProfileID.compact4K60.rawValue)
+        XCTAssertEqual(RenderPlanBuilder().build(project: loaded, document: document).exportProfile, .compactHLG4K60)
+    }
+
+    func testLegacySidecarMissingExportProfileDefaultsToCompactProfile() throws {
+        let workspace = try TestWorkspace.make()
+        let loaded = try QuestionGroupBuilder().loadProject(manifestURL: workspace.manifestURL, projectFolder: workspace.rootURL)
+        let document = ProjectDocument.makeDefault(for: loaded)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder.interviewStudio.encode(document)) as? [String: Any])
+        var renderSettings = try XCTUnwrap(object["renderSettings"] as? [String: Any])
+        renderSettings.removeValue(forKey: "selectedExportProfileID")
+        object["renderSettings"] = renderSettings
+
+        let legacyData = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder.interviewStudio.decode(ProjectDocument.self, from: legacyData)
+        XCTAssertEqual(decoded.renderSettings.selectedExportProfileID, ExportProfileID.compact4K60.rawValue)
+    }
+
+    func testUnknownExportProfileRemainsVisibleAndBlocksTheRenderPlan() throws {
+        let workspace = try TestWorkspace.make()
+        let loaded = try QuestionGroupBuilder().loadProject(manifestURL: workspace.manifestURL, projectFolder: workspace.rootURL)
+        var document = ProjectDocument.makeDefault(for: loaded)
+        document.renderSettings.selectedExportProfileID = "future_profile"
+
+        let plan = RenderPlanBuilder().build(project: loaded, document: document)
+        XCTAssertEqual(plan.settings.selectedExportProfileID, "future_profile")
+        XCTAssertFalse(plan.summary.exportAllowed)
+        XCTAssertTrue(plan.issues.contains(where: { $0.code == "UNSUPPORTED_EXPORT_PROFILE" }))
+    }
+
+    func testNamedExportProfilesHaveStableDeliveryContracts() {
+        XCTAssertEqual(ExportProfileID.allCases, [.current4K60, .compact4K60, .share720p30])
+        XCTAssertEqual(ExportProfileID.current4K60.exportProfile, .appleHLG4K60)
+        XCTAssertEqual(ExportProfileID.compact4K60.exportProfile.targetVideoBitrateBitsPerSecond, 40_000_000)
+        XCTAssertEqual(ExportProfileID.share720p30.exportProfile.width, 1280)
+        XCTAssertEqual(ExportProfileID.share720p30.exportProfile.height, 720)
+        XCTAssertEqual(ExportProfileID.share720p30.exportProfile.frameRate, 30)
+        XCTAssertEqual(ExportProfileID.share720p30.exportProfile.containerExtension, "mp4")
+        XCTAssertFalse(ExportProfileID.share720p30.supportsPlexCompanion)
+    }
+
+    func testLegacyExportProfileDecodesWithoutNewOptionalFields() throws {
+        let legacyProfile = Data(#"{"profileID":"apple_hlg_4k60","width":3840,"height":2160,"frameRate":60,"dynamicRange":"hdr_hlg","codec":"hevc_main10","colorPrimaries":"bt2020","colorTransfer":"arib-std-b67","colorMatrix":"bt2020nc","containerExtension":"mov"}"#.utf8)
+
+        let decoded = try JSONDecoder.interviewStudio.decode(ExportProfile.self, from: legacyProfile)
+        XCTAssertEqual(decoded, .appleHLG4K60)
+        XCTAssertNil(decoded.targetVideoBitrateBitsPerSecond)
+        XCTAssertEqual(decoded.filenameSuffix, "")
+    }
+
     func testManifestParsesIntoTypedRows() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "fixture_manifest", withExtension: "json"))
         let rows = try ManifestParser().parse(url: url)

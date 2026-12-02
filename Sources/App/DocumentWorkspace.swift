@@ -81,6 +81,7 @@ final class InterviewStudioWorkspaceModel: ObservableObject {
     private var waveformCache: [String: WaveformData] = [:]
     private var loadedPlayerURL: URL?
     private var loadedPlayerAnalysisID: String?
+    private var rangePlaybackRequestID = UUID()
     private let speechTranscriber = SpeechTranscriptionService()
     let newInterviewYearDraft = NewInterviewYearDraft()
     private let playerObservation = PlayerObservationLifetime()
@@ -88,10 +89,20 @@ final class InterviewStudioWorkspaceModel: ObservableObject {
     init(document: InterviewStudioDocument) {
         self.document = document
         self.project = document.project
-        self.sessions = document.sessions
+        var loadedSessions = document.sessions
+        var migrated = false
+        if !document.isPackageReadOnly {
+            for index in loadedSessions.indices {
+                migrated = RecordingFirstWorkflow.migrateAssignmentBeforeRefinement(&loadedSessions[index]) || migrated
+            }
+        }
+        self.sessions = loadedSessions
         self.selectedSessionID = document.sessions.first(where: { $0.isActive })?.id ?? document.sessions.first?.id
         self.selectedQuestionKey = document.project.activeQuestions.first?.questionKey
         self.selectedRecordingID = document.sessions.first(where: { $0.isActive })?.recordings.first?.id ?? document.sessions.first?.recordings.first?.id
+        if migrated {
+            document.apply(project: document.project, sessions: loadedSessions)
+        }
     }
 
     var selectedSession: InterviewSession? {
@@ -186,6 +197,30 @@ final class InterviewStudioWorkspaceModel: ObservableObject {
 
     func flushToDocument() {
         document?.apply(project: project, sessions: sessions)
+    }
+
+    func setExportProfile(_ profileID: String) {
+        guard ExportProfileID(rawValue: profileID) != nil else { return }
+        project.assemblySettings.renderSettings.selectedExportProfileID = profileID
+        project.updatedAt = Date()
+        renderPlan = nil
+        flushToDocument()
+    }
+
+    func setOpeningTitle(_ title: String) {
+        guard document?.isPackageReadOnly != true else { return }
+        project.assemblySettings.openingTitle = title
+        project.updatedAt = Date()
+        renderPlan = nil
+        flushToDocument()
+    }
+
+    func setClosingTitle(_ title: String) {
+        guard document?.isPackageReadOnly != true else { return }
+        project.assemblySettings.closingTitle = title
+        project.updatedAt = Date()
+        renderPlan = nil
+        flushToDocument()
     }
 
     /// Starts an import whose worker owns only provisional staging. The live
@@ -706,12 +741,15 @@ final class InterviewStudioWorkspaceModel: ObservableObject {
         }
     }
 
-    func stopPreviewForSelectionChange() {
+    func stopPreview() {
+        rangePlaybackRequestID = UUID()
         removeRangeBoundaryObserver()
         player?.pause()
+        player?.currentItem?.cancelPendingSeeks()
     }
 
     func playFullRecording() {
+        rangePlaybackRequestID = UUID()
         removeRangeBoundaryObserver()
         player?.play()
     }
@@ -730,18 +768,25 @@ final class InterviewStudioWorkspaceModel: ObservableObject {
 
     func playRange(startUS: Int64, endUS: Int64) {
         guard let player, endUS > startUS else { return }
+        let requestID = UUID()
+        rangePlaybackRequestID = requestID
         removeRangeBoundaryObserver()
         let capturedPlayer = player
         let start = CMTime(value: startUS, timescale: 1_000_000)
         let end = CMTime(value: endUS, timescale: 1_000_000)
         capturedPlayer.pause()
-        capturedPlayer.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, capturedPlayer] _ in
-            Task { @MainActor [weak self, capturedPlayer] in
-                guard let self, self.player === capturedPlayer else { return }
+        capturedPlayer.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, capturedPlayer, requestID] finished in
+            guard finished else { return }
+            Task { @MainActor [weak self, capturedPlayer, requestID] in
+                guard let self,
+                      self.player === capturedPlayer,
+                      self.rangePlaybackRequestID == requestID else { return }
                 self.currentTimeUS = startUS
-                self.playerObservation.boundary = capturedPlayer.addBoundaryTimeObserver(forTimes: [NSValue(time: end)], queue: .main) { [weak self, capturedPlayer] in
-                    Task { @MainActor [weak self, capturedPlayer] in
-                        guard let self, self.player === capturedPlayer else { return }
+                self.playerObservation.boundary = capturedPlayer.addBoundaryTimeObserver(forTimes: [NSValue(time: end)], queue: .main) { [weak self, capturedPlayer, requestID] in
+                    Task { @MainActor [weak self, capturedPlayer, requestID] in
+                        guard let self,
+                              self.player === capturedPlayer,
+                              self.rangePlaybackRequestID == requestID else { return }
                         capturedPlayer.pause()
                         self.currentTimeUS = endUS
                         self.removeRangeBoundaryObserver()
@@ -866,11 +911,17 @@ final class InterviewStudioWorkspaceModel: ObservableObject {
             return
         }
 
+        guard let selectedProfileID = ExportProfileID(rawValue: project.assemblySettings.renderSettings.selectedExportProfileID) else {
+            errorMessage = "This project selects an unsupported export profile. Choose a supported profile before rendering."
+            return
+        }
+        let exportProfile = selectedProfileID.exportProfile
+        let filenameLabel = exportProfile.filenameSuffix.isEmpty ? "Final" : "Final-\(exportProfile.filenameSuffix)"
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(InterviewStudioKey.safeFilenameComponent(project.person.displayName, fallback: "Interview")) Final.mov"
+        panel.nameFieldStringValue = "\(InterviewStudioKey.safeFilenameComponent(project.person.displayName, fallback: "Interview")) \(filenameLabel).\(exportProfile.containerExtension)"
         panel.canCreateDirectories = true
-        panel.allowedContentTypes = [.movie]
-        panel.message = "Choose where to save the validated HDR master movie."
+        panel.allowedContentTypes = [UTType(filenameExtension: exportProfile.containerExtension) ?? .movie]
+        panel.message = "Choose where to save the \(selectedProfileID.detail)"
         guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
         guard !FileManager.default.fileExists(atPath: destinationURL.path) else {
             errorMessage = "That movie already exists. Choose a new filename so the existing file is not overwritten."
@@ -1440,6 +1491,21 @@ struct DocumentWorkspaceView: View {
                     .disabled(model.selectedSession?.lifecycle != .locked || model.isBusy)
                 Button("Render Final Movie", systemImage: "film") { model.renderFinalMovie() }
                     .disabled(model.isBusy || model.isRenderingFinalMovie)
+
+                Picker(
+                    "Export Profile",
+                    selection: Binding(
+                        get: { model.project.assemblySettings.renderSettings.selectedExportProfileID },
+                        set: { model.setExportProfile($0) }
+                    )
+                ) {
+                    ForEach(ExportProfileID.allCases) { profile in
+                        Text(profile.displayName).tag(profile.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(model.isBusy || model.isRenderingFinalMovie)
+                .help("Choose the resolution, frame rate, color range, and compression profile for the next final render")
             }
             .labelStyle(.titleAndIcon)
             .padding(.horizontal, 8)
@@ -1467,7 +1533,7 @@ struct DocumentWorkspaceView: View {
                     markerControls
                     answerStatus
                     if model.renderPlan == nil {
-                        Text("After every interview year is locked, choose Render Final Movie to build the complete production in question order and save the validated HDR master.")
+                        Text("After every interview year is locked, choose Render Final Movie to build the complete production in question order using the selected export profile.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1627,7 +1693,7 @@ struct NewInterviewYearSheet: View {
                         model.currentTimeUS = 0
                     }
                     .onChange(of: model.mediaAnalysisID) { _, _ in
-                        model.stopPreviewForSelectionChange()
+                        model.stopPreview()
                         if let currentURL = model.selectedRecordingURL {
                             model.replacePlayer(with: currentURL)
                         }
@@ -1745,9 +1811,15 @@ private struct AssemblySummaryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(renderPlan.summary.exportAllowed ? "Ready for final render" : "Blocked")
                     .font(.headline)
+                Text(
+                    ExportProfileID(rawValue: renderPlan.exportProfile.profileID)?.detail
+                        ?? "Export profile: \(renderPlan.exportProfile.profileID)"
+                )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text("Questions \(renderPlan.summary.questionCount) · Answers \(renderPlan.summary.answerClipCount) · Blockers \(renderPlan.summary.blockerCount) · Warnings \(renderPlan.summary.warningCount)")
                     .foregroundStyle(.secondary)
-                Text("Review the Sequence and Issues windows, then choose Render Final Movie. The app will publish all locked interview years in the saved question order and validate the HDR master.")
+                Text("Review the Sequence and Issues windows, then choose Render Final Movie. The app will publish all locked interview years in the saved question order and validate the selected export profile.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

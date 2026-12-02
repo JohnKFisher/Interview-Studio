@@ -6,12 +6,25 @@ public struct RenderPlanBuilder {
 
     public init() {}
 
-    public func build(project: LoadedManifestProject, document: ProjectDocument, exportProfile: ExportProfile = .appleHLG4K60) -> RenderPlan {
+    public func build(project: LoadedManifestProject, document: ProjectDocument, exportProfile: ExportProfile? = nil) -> RenderPlan {
+        let selectedProfile = ExportProfileID(rawValue: document.renderSettings.selectedExportProfileID)
+        let resolvedExportProfile = exportProfile ?? selectedProfile?.exportProfile ?? .compactHLG4K60
         let orderedQuestions = orderedQuestions(from: project, using: document)
         let settings = document.renderSettings
-        let timeline = RenderTimeline(frameRate: exportProfile.frameRate)
+        let timeline = RenderTimeline(frameRate: resolvedExportProfile.frameRate)
         var sequence: [RenderSequenceNode] = []
         var issues = project.issues
+        if exportProfile == nil, selectedProfile == nil {
+            issues.append(
+                AssemblyIssue(
+                    severity: .blocker,
+                    code: "UNSUPPORTED_EXPORT_PROFILE",
+                    humanMessage: "This project selects an unsupported export profile: " + document.renderSettings.selectedExportProfileID + ".",
+                    aiContext: ["export_profile_id": .string(document.renderSettings.selectedExportProfileID)],
+                    suggestedFix: "Choose one of the available export profiles before rendering."
+                )
+            )
+        }
 
         let openingNode = RenderSequenceNode(
             nodeID: "opening-001",
@@ -114,11 +127,11 @@ public struct RenderPlanBuilder {
         let sequenceIssues = sequence.flatMap(\.issues)
         issues.append(contentsOf: sequenceIssues)
 
-        let boundaries = buildBoundaries(sequence: sequence, project: project, questionClipLookup: questionClipLookup, settings: settings, frameRate: exportProfile.frameRate)
+        let boundaries = buildBoundaries(sequence: sequence, project: project, questionClipLookup: questionClipLookup, settings: settings, frameRate: resolvedExportProfile.frameRate)
         issues.append(contentsOf: boundaries.flatMap(\.issues))
-        issues.append(contentsOf: subframeAnswerIssues(sequence: sequence, frameRate: exportProfile.frameRate))
+        issues.append(contentsOf: subframeAnswerIssues(sequence: sequence, frameRate: resolvedExportProfile.frameRate))
         let timelineSchedule = timeline.schedule(sequence: sequence, boundaries: boundaries)
-        let plexMetadata = buildPlexMetadataPlan(document: document, sequence: sequence, boundaries: boundaries, timeline: timelineSchedule, issues: &issues)
+        let plexMetadata = buildPlexMetadataPlan(document: document, exportProfile: resolvedExportProfile, sequence: sequence, boundaries: boundaries, timeline: timelineSchedule, issues: &issues)
 
         let normalizedIssues = deduplicatedIssues(issues)
         let summary = makeSummary(
@@ -139,7 +152,7 @@ public struct RenderPlanBuilder {
                 manifestPath: project.manifestURL.path,
                 mediaRoot: project.mediaRoot.path
             ),
-            exportProfile: exportProfile,
+            exportProfile: resolvedExportProfile,
             settings: settings,
             plexMetadata: plexMetadata,
             sequence: sequence,
@@ -369,13 +382,14 @@ public struct RenderPlanBuilder {
 
     private func buildPlexMetadataPlan(
         document: ProjectDocument,
+        exportProfile: ExportProfile,
         sequence: [RenderSequenceNode],
         boundaries: [BoundaryTransition],
         timeline: RenderTimelineSchedule,
         issues: inout [AssemblyIssue]
     ) -> PlexMetadataPlan? {
         let input = document.plexMetadata
-        guard input.isEnabled else { return nil }
+        guard input.isEnabled, exportProfile.profileID != ExportProfileID.share720p30.rawValue else { return nil }
 
         let missingFields = plexMissingFields(for: input)
         guard missingFields.isEmpty,

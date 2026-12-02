@@ -6,13 +6,16 @@ Internal notes for building public-facing changelogs. Keep entries understandabl
 
 ### Added
 
+- [needs review] Three explicit render profiles: the existing HDR master, a default compact 4K/60 HLG output targeting about 40 Mb/s, and a 720p/30 SDR H.264 MP4 for sharing.
 - [needs review] Phase 2 prototype support for importing local source recordings, reviewing answer markers, and storing optional on-device transcripts.
 - [needs review] A native answer-publication path that writes a package-backed manifest and derived answer clips.
-- [needs review] A recording-first per-age workspace with Capture, Refine, Assign, and Finish stages, permanent recording/clip labels, and reversible discarded-clip recovery.
+- [needs review] A recording-first per-age workspace with Capture, Assign, Refine, and Finish stages, permanent recording/clip labels, and reversible discarded-clip recovery.
 - [needs review] Candidate-based answer assembly with nondestructive internal cuts, safe-buffer-aware previews, one-to-one question assignment, compare-before-replace, and lock-with-warnings readiness.
 
 ### Changed
 
+- [needs review] Export profile selection is persisted per project; older sidecars default to the compact profile, while unsupported future profile IDs block rendering instead of silently falling back.
+- [needs review] Recording-first assignment now precedes refinement: active captured clips can be provisionally assigned, the refine queue follows question order, and existing recording-first projects migrate old automatic-only boundaries back to pending refinement.
 - [needs review] Current status documents now distinguish the protected Phase 1 assembly lane from the incomplete Phase 2 prototype.
 - Manifest fallback paths are constrained to the selected project folder, including symlink-aware containment checks.
 - Age is now the canonical identity for new recording-first entries; calendar year remains secondary metadata, and duplicate active ages are blocked.

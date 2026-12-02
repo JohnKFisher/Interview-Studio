@@ -106,6 +106,12 @@ final class AppState: ObservableObject {
         rebuildPlanAndPersist()
     }
 
+    func setExportProfile(_ profileID: String) {
+        guard ExportProfileID(rawValue: profileID) != nil else { return }
+        projectDocument?.renderSettings.selectedExportProfileID = profileID
+        rebuildPlanAndPersist()
+    }
+
     func setShowQuestionOverlay(_ enabled: Bool) {
         projectDocument?.renderSettings.overlays.showQuestionOverlay = enabled
         rebuildPlanAndPersist()

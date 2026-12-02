@@ -29,6 +29,32 @@ final class FFmpegTests: XCTestCase {
         XCTAssertTrue(capabilities.isSufficientForPhaseOne)
     }
 
+    func testSharingProfileSelectsH264EncoderAndRequiresToneMapping() {
+        let capabilities = FFmpegCapabilities(
+            hasZscale: true,
+            hasXfade: true,
+            hasAcrossfade: true,
+            hasOverlay: true,
+            hasLibx265: true,
+            hasLibx264: true,
+            hasTonemap: true
+        )
+
+        XCTAssertEqual(capabilities.preferredVideoEncoder(for: .shareSDR720p30), .libx264)
+        XCTAssertTrue(capabilities.isSufficient(for: .shareSDR720p30))
+
+        let missingToneMapping = FFmpegCapabilities(
+            hasZscale: true,
+            hasXfade: true,
+            hasAcrossfade: true,
+            hasOverlay: true,
+            hasLibx265: false,
+            hasLibx264: true
+        )
+        XCTAssertFalse(missingToneMapping.isSufficient(for: .shareSDR720p30))
+        XCTAssertTrue(missingToneMapping.missingCapabilities(for: .shareSDR720p30).contains("tonemap"))
+    }
+
     func testLocatorIncludesExecutableBundledCandidate() throws {
         let rootURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let toolsURL = rootURL.appendingPathComponent("BundledTools", isDirectory: true)

@@ -4,7 +4,7 @@ Interview Studio is a macOS app in active development for organizing interview s
 
 The root `VERSION` and `BUILD_NUMBER` files are the authoritative app identity for the current checkout. The build number is expected to change as new builds are made.
 
-The stable product boundary remains the assembly/export phase: import a project folder that contains `final_manifest.json`, review the generated sequence and issues, tweak a few presentation details, then export a real `3840x2160` / `60 fps` / HLG master movie. A Phase 2 prototype also imports source recordings into a package, reviews answer ranges, and publishes native answer clips and manifests, but that workflow is still under active verification.
+The stable product boundary remains the assembly/export phase: import a project folder that contains `final_manifest.json`, review the generated sequence and issues, tweak a few presentation details, choose an export profile, then render a real delivery movie. The default is a `3840x2160` / `60 fps` / HLG master targeting about `40 Mb/s`; the existing high-quality profile and a `1280x720` / `30 fps` SDR sharing profile are also available. A Phase 2 prototype also imports source recordings into a package, reviews answer ranges, and publishes native answer clips and manifests, but that workflow is still under active verification.
 
 ## Project Status
 
@@ -24,8 +24,8 @@ GitHub Releases now provide a signed and notarized developer-preview path, while
 - Persists app-specific edits in `yearly_interview_studio_project.json`
 - Builds a deterministic render plan with cards, answer clips, overlays, and transitions
 - Shows live previews plus dedicated Sequence and Issues windows
-- Renders a real HDR `MOV` master using FFmpeg
-- Optionally remuxes a Plex-friendly `MP4` companion with metadata and chapters
+- Renders one of three named FFmpeg delivery profiles: current 4K/60 HLG, compact 4K/60 HLG at about 40 Mb/s, or 720p/30 SDR H.264 for sharing
+- Optionally remuxes a Plex-friendly `MP4` companion for the HDR profiles, with metadata and chapters
 - Phase 2 prototype: imports local source recordings, stores package metadata, reviews answer markers, and publishes native answer clips
 
 ## What It Does Not Do Yet
@@ -39,7 +39,7 @@ The Phase 2 implementation status is tracked in [docs/PHASE_2_PLAN.md](docs/PHAS
 Phase 1 is intentionally narrow; these are boundaries of the completed phase and the broader product:
 
 - one person per project
-- one locked export profile
+- three named export profiles, with the compact 4K/60 profile selected by default
 - no timeline editor yet
 - no clip trimming or player-style QA workflow yet
 
@@ -51,9 +51,9 @@ The rough shape is:
 
 1. Generate a project folder that contains `final_manifest.json` and the referenced media.
 2. Open that folder in Interview Studio.
-3. Review question grouping, issue surfacing, previews, overlays, and output settings.
-4. Export the HDR master movie.
-5. Optionally keep the Plex companion output if you want a library-friendly copy.
+3. Review question grouping, issue surfacing, previews, overlays, and choose an export profile.
+4. Export the selected delivery movie.
+5. Optionally keep the Plex companion output when using an HDR profile.
 
 The remaining Phase 2 work is tracked separately and is not yet a release-ready replacement for the prepared-project workflow.
 
@@ -61,7 +61,7 @@ The app keeps its own sidecar state in `yearly_interview_studio_project.json` so
 
 ## Current Strengths
 
-- Deterministic Phase 1 export contract: `3840x2160`, `60 fps`, `HEVC Main10`, `BT.2020`, `bt2020nc`, `HLG`, `MOV`
+- Deterministic named export contracts for the current HDR master, compact 4K/60 HLG at about `40 Mb/s`, and 720p/30 SDR H.264 sharing output
 - Conservative HDR handling that blocks export instead of silently falling back to SDR
 - Deterministic output-frame/audio-sample timing checks that reject gross stream-duration drift
 - Sidecar-backed question text edits, ordering, Title Case preference, and Plex metadata

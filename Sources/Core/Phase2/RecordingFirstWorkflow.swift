@@ -4,7 +4,6 @@ public enum RecordingFirstWorkflowError: LocalizedError, Sendable {
     case invalidIO
     case unfinishedInPoint
     case candidateNotFound
-    case candidateNotApproved
     case discardedCandidate
     case questionAlreadyAssigned
     case candidateAlreadyAssigned
@@ -16,7 +15,6 @@ public enum RecordingFirstWorkflowError: LocalizedError, Sendable {
         case .invalidIO: return "The Out point must be later than the In point."
         case .unfinishedInPoint: return "An In point has no matching Out point."
         case .candidateNotFound: return "The answer candidate was not found."
-        case .candidateNotApproved: return "Only an approved candidate can be assigned."
         case .discardedCandidate: return "A discarded candidate cannot be assigned."
         case .questionAlreadyAssigned: return "That question already has an assigned candidate. Compare or replace it first."
         case .candidateAlreadyAssigned: return "That candidate is already assigned to a question."
@@ -125,6 +123,52 @@ public enum RecordingFirstWorkflow {
         AnswerCandidate(sourceRecordingID: recording.id, recordingNumber: recording.recordingNumber, clipNumber: clipNumber, sourceOrder: sourceOrder, rawMarkers: RawAnswerMarkers(answerStart: segment.start, answerEnd: segment.end), retainedSegments: [segment], createdAt: now, updatedAt: now)
     }
 
+    /// Converts the old recording-first capture/refine/assign interpretation in
+    /// place. Approved candidates retain their accepted boundaries. Candidates
+    /// that only carry the automatic I/O default become provisional so the new
+    /// assignment-first flow cannot mistake them for reviewed output.
+    @discardableResult
+    public static func migrateAssignmentBeforeRefinement(_ session: inout InterviewSession) -> Bool {
+        guard session.workflowKind == .recordingFirstV1 else { return false }
+        if case .bool(true)? = session.extensions["recording_first_assignment_before_refinement"] {
+            return false
+        }
+        var changed = false
+        for index in session.candidates.indices {
+            let candidate = session.candidates[index]
+            let restoredReviewState: CandidateReviewState? = {
+                guard case .string(let rawValue)? = candidate.extensions["recording_first_previous_review_state"] else { return nil }
+                return CandidateReviewState(rawValue: rawValue)
+            }()
+            let visibleMatchesRawMarkers = candidate.visibleRange?.start == candidate.rawMarkers.answerStart
+                && candidate.visibleRange?.end == candidate.rawMarkers.answerEnd
+            if candidate.reviewState != .approved,
+               restoredReviewState != .approved,
+               visibleMatchesRawMarkers,
+               let boundaries = candidate.refinedBoundaries,
+               boundaries.algorithmIdentifier == "recording-first-io-default",
+               !boundaries.manualOverride {
+                session.candidates[index].refinedBoundaries = nil
+                changed = true
+            }
+        }
+        for questionKey in session.answers.keys {
+            guard let candidateID = session.answers[questionKey]?.assignedCandidateID,
+                  let candidate = session.candidates.first(where: { $0.id == candidateID }) else { continue }
+            let expectedState: QuestionProgressState = candidate.reviewState == .approved ? .complete : .inProgress
+            if session.answers[questionKey]?.state != expectedState {
+                session.answers[questionKey]?.state = expectedState
+                changed = true
+            }
+        }
+        session.extensions["recording_first_assignment_before_refinement"] = .bool(true)
+        if changed {
+            session.revision += 1
+            session.publicationFingerprint = nil
+        }
+        return true
+    }
+
     /// Creates the recording-first review range from explicit In/Out marks.
     /// Handles are deterministic: two seconds by default, clamped to the
     /// recording and bounded to three seconds when adjusted in Review.
@@ -194,11 +238,24 @@ public enum RecordingFirstWorkflow {
         guard session.lifecycle == .open else { throw RecordingFirstWorkflowError.sessionLocked }
         guard let index = session.candidates.firstIndex(where: { $0.id == candidateID }) else { throw RecordingFirstWorkflowError.candidateNotFound }
         guard session.candidates[index].reviewState != .discarded else { throw RecordingFirstWorkflowError.discardedCandidate }
-        guard session.candidates[index].reviewState == .approved else { throw RecordingFirstWorkflowError.candidateNotApproved }
+        guard session.candidates[index].visibleRange?.isValid == true else { throw RecordingFirstWorkflowError.invalidSegment }
         if session.answers[questionKey]?.assignedCandidateID != nil && !replacing { throw RecordingFirstWorkflowError.questionAlreadyAssigned }
         if session.answers.values.contains(where: { $0.assignedCandidateID == candidateID && $0.questionKey != questionKey }) { throw RecordingFirstWorkflowError.candidateAlreadyAssigned }
+        if replacing,
+           let existingID = session.answers[questionKey]?.assignedCandidateID,
+           existingID != candidateID,
+           let existingIndex = session.candidates.firstIndex(where: { $0.id == existingID }),
+           session.candidates[existingIndex].reviewState == .inProgress {
+            session.candidates[existingIndex].reviewState = .unreviewed
+            session.candidates[existingIndex].updatedAt = Date()
+        }
         var answer = session.answers[questionKey] ?? InterviewAnswer(questionKey: questionKey)
-        answer.assignedCandidateID = candidateID; answer.state = .complete; session.answers[questionKey] = answer
+        answer.assignedCandidateID = candidateID
+        answer.state = session.candidates[index].reviewState == .approved ? .complete : .inProgress
+        session.answers[questionKey] = answer
+        if session.candidates[index].reviewState == .unreviewed || session.candidates[index].reviewState == .skipped {
+            session.candidates[index].reviewState = .inProgress
+        }
         session.candidates[index].updatedAt = Date(); session.revision += 1
     }
 
@@ -208,7 +265,6 @@ public enum RecordingFirstWorkflow {
         for (questionKey, answer) in session.answers {
             guard let candidateID = answer.assignedCandidateID else { continue }
             guard let candidate = session.candidates.first(where: { $0.id == candidateID }) else { problems.append("Question \(questionKey) references a missing candidate."); continue }
-            if candidate.reviewState != .approved { problems.append("Question \(questionKey) references a candidate that is not approved.") }
             if candidate.reviewState == .discarded { problems.append("Question \(questionKey) references a discarded candidate.") }
             if !seen.insert(candidateID).inserted { problems.append("Candidate \(candidate.label) is assigned more than once.") }
         }
@@ -244,6 +300,21 @@ public enum RecordingFirstWorkflow {
                 }
             }
         }
+        for (questionKey, answer) in session.answers {
+            guard let candidateID = answer.assignedCandidateID,
+                  let candidate = session.candidates.first(where: { $0.id == candidateID }) else { continue }
+            if candidate.reviewState != .approved {
+                blockers.append("Question \(questionKey) is assigned to \(candidate.label), which still needs refinement and approval.")
+                continue
+            }
+            guard refinedBoundariesAreValid(
+                for: candidate,
+                sourceDurationUS: session.recordings.first(where: { $0.id == candidate.sourceRecordingID })?.mediaSignature.durationMicroseconds
+            ) else {
+                blockers.append("Question \(questionKey) is assigned to \(candidate.label), but its refined boundaries are missing or invalid.")
+                continue
+            }
+        }
         let assigned = Set(session.answers.compactMap { $0.value.assignedCandidateID })
         for question in requiredQuestionKeys where session.answers[question]?.assignedCandidateID == nil { blockers.append("Question \(question) has no assigned candidate.") }
         let warnings = session.candidates.filter { $0.reviewState == .unreviewed || $0.reviewState == .needsReview }.map { "\($0.label) needs review." } + session.candidates.filter { $0.reviewState == .approved && !assigned.contains($0.id) }.map { "\($0.label) is approved but unassigned." }
@@ -252,6 +323,22 @@ public enum RecordingFirstWorkflow {
 
     public static func validateInternalSegment(_ segment: CandidateSegment, for candidate: AnswerCandidate) -> Bool {
         guard segment.isValid, let outer = candidate.visibleRange else { return false }; return segment.start >= outer.start && segment.end <= outer.end
+    }
+
+    public static func refinedBoundariesAreValid(for candidate: AnswerCandidate, sourceDurationUS: Int64? = nil) -> Bool {
+        guard candidate.reviewState == .approved,
+              candidate.refinedBoundaries != nil,
+              let visible = candidate.visibleRange,
+              let safe = candidate.safeRange,
+              visible.isValid,
+              safe.isValid,
+              visible.start >= .zero,
+              safe.start >= .zero,
+              safe.start <= visible.start,
+              safe.end >= visible.end,
+              sourceDurationUS.map({ safe.end.microseconds <= $0 }) ?? true,
+              candidate.retainedSegments.allSatisfy({ validateInternalSegment($0, for: candidate) }) else { return false }
+        return true
     }
 
     /// Returns the exact retained answer pieces, adding the refined safety
@@ -291,8 +378,27 @@ public enum RecordingFirstWorkflow {
         return CandidatePublicationTimeline(placements: placements, duration: .microseconds(max(0, cursorUS)))
     }
 
-    public static func previewSegments(for candidate: AnswerCandidate, withBuffers: Bool) -> [CandidateSegment] {
-        if withBuffers { return publicationSegments(for: candidate) }
+    public static func previewSegments(for candidate: AnswerCandidate, withBuffers: Bool, sourceDurationUS: Int64? = nil, provisionalIOContext: Bool = false) -> [CandidateSegment] {
+        if withBuffers {
+            if !provisionalIOContext, candidate.refinedBoundaries != nil { return publicationSegments(for: candidate) }
+            let rawVisible = candidate.rawMarkers.answerStart.flatMap { start in
+                candidate.rawMarkers.answerEnd.map { end in CandidateSegment(start: start, end: end) }
+            }
+            let visible = provisionalIOContext ? rawVisible : candidate.visibleRange
+            guard let visible, visible.isValid,
+                  let sourceDurationUS,
+                  let provisional = reviewBoundaries(visible: visible, sourceDurationUS: sourceDurationUS) else {
+                return (provisionalIOContext ? rawVisible : candidate.visibleRange).map { [$0] } ?? []
+            }
+            if provisionalIOContext {
+                return [CandidateSegment(start: provisional.safeLeadingStart, end: provisional.safeTrailingEnd)]
+            }
+            var segments = candidate.retainedSegments.filter { validateInternalSegment($0, for: candidate) }.sorted { $0.start < $1.start }
+            if segments.isEmpty { segments = [visible] }
+            if segments[0].start == visible.start { segments[0].start = provisional.safeLeadingStart }
+            if segments[segments.count - 1].end == visible.end { segments[segments.count - 1].end = provisional.safeTrailingEnd }
+            return segments.filter(\.isValid)
+        }
         guard let visible = candidate.visibleRange, visible.isValid else { return [] }
         let retained = candidate.retainedSegments.filter { validateInternalSegment($0, for: candidate) }.sorted { $0.start < $1.start }
         return retained.isEmpty ? [visible] : retained

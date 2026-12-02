@@ -1,13 +1,19 @@
 # Decisions
 
+## 2026-09-20 - Assign recording-first candidates before refinement
+The recording-first workflow now uses Capture, Assign, Refine, and Finish. Captured candidates remain durable and can be assigned provisionally before refinement; assignment is still one-to-one, duplicate candidates remain available until the user deliberately discards them, and replacement still requires explicit comparison. Refine is limited to assigned candidates and follows canonical question order. The default two-second before/after In/Out context is preview-only until the candidate is refined and approved. Existing recording-first sessions are migrated in place: approved candidates retain their accepted boundaries, while candidates carrying only the old automatic default boundaries return to pending refinement. Legacy question-first sessions are unchanged. Status: approved and implemented in the current checkout.
+
+## 2026-09-19 - Offer three explicit delivery profiles
+The render workflow now exposes three stable profile IDs: the existing 4K/60 HLG HEVC Main10 MOV, a default compact 4K/60 HLG HEVC Main10 MOV targeting about 40 Mb/s, and a 720p/30 SDR H.264 MP4 for sharing. The compact target is applied at delivery-chunk encoding so the renderer does not repeatedly compress the same media; the sharing profile performs source-aware HDR-to-SDR tone mapping and does not create a redundant HDR Plex companion. The selected profile is persisted in the sidecar, missing profile fields in older sidecars default to the compact profile, and unknown future IDs remain visible and block rendering rather than silently changing output. Status: implemented in source and focused tests; real-media playback and perceptual quality validation remain owner gates.
+
 ## 2026-05-03 - Publish the project as a GitHub repository
 Initial project files are being committed to a new GitHub repository so future work has version history and a shared remote. Status: approved.
 
 ## 2026-05-03 - Phase 1 is a SwiftPM-first macOS Assembly Studio
 The first implementation pass uses a SwiftPM core library plus a native macOS app target and a CLI target for smoke verification. This keeps manifest parsing, render planning, media inspection, and rendering testable outside the UI. Status: approved.
 
-## 2026-05-03 - Lock Phase 1 exports to one HDR profile
-Phase 1 exports are fixed to `3840x2160`, `60 fps`, `HLG`, `BT.2020`, `bt2020nc`, `HEVC Main10`, and `MOV`, with export blocked when required FFmpeg capabilities or HDR safety checks fail. This keeps Phase 1 deterministic and avoids shipping multiple partially-supported output modes. Status: approved.
+## 2026-05-03 - Lock Phase 1 exports to one HDR profile (superseded)
+The original Phase 1 export was fixed to `3840x2160`, `60 fps`, `HLG`, `BT.2020`, `bt2020nc`, `HEVC Main10`, and `MOV`, with export blocked when required FFmpeg capabilities or HDR safety checks failed. This kept the first implementation deterministic; the three-profile delivery decision above now supersedes its single-profile limitation. Status: historical.
 
 ## 2026-05-03 - Use ProRes intermediates and a final HEVC assembly encode (superseded)
 The renderer originally wrote 10-bit ProRes intermediate segments and performed the HEVC Main10 encode at final assembly time. This was chosen after repeated per-segment x265 renders proved too slow and harder to debug. The approach was later superseded by the hardware-HEVC path below after real runs showed that ProRes scratch volume and software HEVC assembly were still unacceptable.
@@ -64,10 +70,10 @@ Package inventory verification enumerates every visible non-hidden package file,
 VERSION and BUILD_NUMBER are the source-controlled version contract. The packaged app reads the generated bundle values, and script/build_and_run.sh increments BUILD_NUMBER exactly once per packaged app build. Status: approved.
 
 ## 2026-09-13 - Add an explicit recording-first workflow for per-age entries
-New age entries use an explicit recording-first workflow with Capture, Refine, Assign, and Finish stages. Age is the canonical identity and calendar year is secondary repeatable metadata. Existing sessions without the workflow field continue to use the question-first path, while unknown workflow values open read-only. Status: approved and implemented in the current checkout.
+New age entries use an explicit recording-first workflow with Capture, Assign, Refine, and Finish stages. Age is the canonical identity and calendar year is secondary repeatable metadata. Existing sessions without the workflow field continue to use the question-first path, while unknown workflow values open read-only. Status: approved and implemented in the current checkout; the stage order was superseded on 2026-09-20.
 
 ## 2026-09-13 - Treat captured clips as durable candidates before assignment
-Recording-first In/Out pairs create permanent source-scoped candidate labels and remain editable, discardable, restorable, and unassigned until approved. A candidate can be assigned to at most one question and a question can have at most one candidate; replacement requires an explicit comparison. Internal cuts remain nondestructive and publication adds safe buffers only at retained outer boundaries. Status: approved and implemented in the current checkout.
+Recording-first In/Out pairs create permanent source-scoped candidate labels and remain editable, discardable, restorable, and assignable before approval. A candidate can be assigned to at most one question and a question can have at most one candidate; replacement requires an explicit comparison. Internal cuts remain nondestructive, and the default two-second context around the raw In/Out marks is preview-only until refinement is approved. Status: approved and implemented in the current checkout; the assignment timing was superseded on 2026-09-20.
 
 ## 2026-09-13 - Make recording imports recoverable package transactions
 Recording-first imports are copied into package-local staging, journaled with source identity and checksums, verified before atomic promotion, and included in the package inventory only after successful consolidation. Recovery keeps pending work available after interruption and never deletes source media implicitly. Status: approved and implemented in the current checkout.

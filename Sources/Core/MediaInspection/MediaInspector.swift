@@ -37,6 +37,8 @@ public struct FFmpegBinarySet: Sendable {
 public enum PhaseOneVideoEncoder: String, Sendable {
     case hevcVideoToolbox = "hevc_videotoolbox"
     case libx265
+    case h264VideoToolbox = "h264_videotoolbox"
+    case libx264
 }
 
 public struct FFmpegCapabilities: Sendable {
@@ -46,6 +48,9 @@ public struct FFmpegCapabilities: Sendable {
     public var hasOverlay: Bool
     public var hasLibx265: Bool
     public var hasHevcVideoToolbox: Bool
+    public var hasLibx264: Bool
+    public var hasH264VideoToolbox: Bool
+    public var hasTonemap: Bool
 
     public init(
         hasZscale: Bool,
@@ -53,7 +58,10 @@ public struct FFmpegCapabilities: Sendable {
         hasAcrossfade: Bool,
         hasOverlay: Bool,
         hasLibx265: Bool,
-        hasHevcVideoToolbox: Bool = false
+        hasHevcVideoToolbox: Bool = false,
+        hasLibx264: Bool = false,
+        hasH264VideoToolbox: Bool = false,
+        hasTonemap: Bool = false
     ) {
         self.hasZscale = hasZscale
         self.hasXfade = hasXfade
@@ -61,6 +69,9 @@ public struct FFmpegCapabilities: Sendable {
         self.hasOverlay = hasOverlay
         self.hasLibx265 = hasLibx265
         self.hasHevcVideoToolbox = hasHevcVideoToolbox
+        self.hasLibx264 = hasLibx264
+        self.hasH264VideoToolbox = hasH264VideoToolbox
+        self.hasTonemap = hasTonemap
     }
 
     public var preferredPhaseOneVideoEncoder: PhaseOneVideoEncoder? {
@@ -81,6 +92,34 @@ public struct FFmpegCapabilities: Sendable {
 
     public var isSufficientForPhaseOne: Bool {
         missingPhaseOneCapabilities.isEmpty
+    }
+
+    public func preferredVideoEncoder(for profile: ExportProfile) -> PhaseOneVideoEncoder? {
+        if profile.codec == "h264_high" {
+            if hasH264VideoToolbox { return .h264VideoToolbox }
+            if hasLibx264 { return .libx264 }
+            return nil
+        }
+        return preferredPhaseOneVideoEncoder
+    }
+
+    public func missingCapabilities(for profile: ExportProfile) -> [String] {
+        var missing: [String] = []
+        if !hasZscale { missing.append("zscale") }
+        if !hasXfade { missing.append("xfade") }
+        if !hasAcrossfade { missing.append("acrossfade") }
+        if !hasOverlay { missing.append("overlay") }
+        if profile.dynamicRange == "sdr", !hasTonemap {
+            missing.append("tonemap")
+        }
+        if preferredVideoEncoder(for: profile) == nil {
+            missing.append(profile.codec == "h264_high" ? "libx264 or h264_videotoolbox" : "libx265 or hevc_videotoolbox")
+        }
+        return missing
+    }
+
+    public func isSufficient(for profile: ExportProfile) -> Bool {
+        missingCapabilities(for: profile).isEmpty
     }
 }
 
@@ -281,7 +320,10 @@ public struct FFmpegPreflight {
             hasAcrossfade: normalizedFilters.contains("acrossfade"),
             hasOverlay: normalizedFilters.contains("overlay"),
             hasLibx265: normalizedEncoders.contains("libx265"),
-            hasHevcVideoToolbox: normalizedEncoders.contains("hevc_videotoolbox")
+            hasHevcVideoToolbox: normalizedEncoders.contains("hevc_videotoolbox"),
+            hasLibx264: normalizedEncoders.contains("libx264"),
+            hasH264VideoToolbox: normalizedEncoders.contains("h264_videotoolbox"),
+            hasTonemap: normalizedFilters.contains("tonemap")
         )
         return FFmpegPreflightResult(binaries: binaries, capabilities: capabilities)
     }
@@ -471,8 +513,12 @@ public struct RenderOutputValidator: Sendable {
         requireFinalOutputContract: Bool = false
     ) throws {
         let codec = inspection.codecName?.lowercased() ?? ""
-        guard codec.contains("hevc") || codec.contains("h265") else {
-            throw RenderOutputValidationError.mismatch(field: "codec", expected: "HEVC", observed: inspection.codecName ?? "missing")
+        let expectsH264 = profile.codec == "h264_high"
+        let codecMatches = expectsH264
+            ? codec.contains("h264") || codec.contains("avc")
+            : codec.contains("hevc") || codec.contains("h265")
+        guard codecMatches else {
+            throw RenderOutputValidationError.mismatch(field: "codec", expected: expectsH264 ? "H.264" : "HEVC", observed: inspection.codecName ?? "missing")
         }
         guard inspection.width == profile.width, inspection.height == profile.height else {
             throw RenderOutputValidationError.mismatch(field: "dimensions", expected: "\(profile.width)x\(profile.height)", observed: "\(inspection.width)x\(inspection.height)")
@@ -481,16 +527,30 @@ public struct RenderOutputValidator: Sendable {
         guard abs(inspection.frameRate - profile.frameRate) <= frameTolerance else {
             throw RenderOutputValidationError.mismatch(field: "frame rate", expected: "\(profile.frameRate) fps", observed: "\(inspection.frameRate) fps")
         }
-        guard inspection.pixFmt?.lowercased().contains("10") == true else {
-            throw RenderOutputValidationError.mismatch(field: "pixel format", expected: "10-bit", observed: inspection.pixFmt ?? "missing")
+        let pixelFormat = inspection.pixFmt?.lowercased() ?? ""
+        if profile.dynamicRange == "sdr" {
+            guard pixelFormat.contains("yuv420"), !pixelFormat.contains("10") else {
+                throw RenderOutputValidationError.mismatch(field: "pixel format", expected: "8-bit 4:2:0", observed: inspection.pixFmt ?? "missing")
+            }
+        } else {
+            guard pixelFormat.contains("10") else {
+                throw RenderOutputValidationError.mismatch(field: "pixel format", expected: "10-bit", observed: inspection.pixFmt ?? "missing")
+            }
         }
-        guard inspection.colorPrimaries?.lowercased().contains("2020") == true else {
+        let colorPrimaries = inspection.colorPrimaries?.lowercased() ?? ""
+        let colorTransfer = inspection.colorTransfer?.lowercased() ?? ""
+        let colorSpace = inspection.colorSpace?.lowercased() ?? ""
+        let expectedColor = profile.dynamicRange == "sdr" ? "709" : "2020"
+        guard colorPrimaries.contains(expectedColor) else {
             throw RenderOutputValidationError.mismatch(field: "color primaries", expected: profile.colorPrimaries, observed: inspection.colorPrimaries ?? "missing")
         }
-        guard inspection.colorTransfer?.lowercased().contains("b67") == true || inspection.colorTransfer?.lowercased().contains("hlg") == true else {
+        let transferMatches = profile.dynamicRange == "sdr"
+            ? colorTransfer.contains("709")
+            : colorTransfer.contains("b67") || colorTransfer.contains("hlg")
+        guard transferMatches else {
             throw RenderOutputValidationError.mismatch(field: "transfer", expected: profile.colorTransfer, observed: inspection.colorTransfer ?? "missing")
         }
-        guard inspection.colorSpace?.lowercased().contains("2020") == true else {
+        guard colorSpace.contains(expectedColor) else {
             throw RenderOutputValidationError.mismatch(field: "matrix/colorspace", expected: profile.colorMatrix, observed: inspection.colorSpace ?? "missing")
         }
         guard inspection.hasAudio, inspection.audioChannels > 0 else {
@@ -547,14 +607,25 @@ public struct RenderOutputValidator: Sendable {
             }
         }
         if requireFinalOutputContract {
-            guard inspection.formatName?.lowercased().contains("mov") == true else {
-                throw RenderOutputValidationError.mismatch(field: "container", expected: "MOV", observed: inspection.formatName ?? "missing")
+            let expectedExtension = profile.containerExtension.lowercased()
+            guard inspection.url.pathExtension.lowercased() == expectedExtension else {
+                throw RenderOutputValidationError.mismatch(field: "container", expected: expectedExtension.uppercased(), observed: inspection.url.pathExtension.isEmpty ? "missing" : inspection.url.pathExtension)
             }
-            guard inspection.videoCodecTag?.lowercased() == "hvc1" else {
-                throw RenderOutputValidationError.mismatch(field: "video tag", expected: "hvc1", observed: inspection.videoCodecTag ?? "missing")
+            guard inspection.formatName?.lowercased().contains(expectedExtension) == true else {
+                throw RenderOutputValidationError.mismatch(field: "container", expected: expectedExtension.uppercased(), observed: inspection.formatName ?? "missing")
             }
-            guard inspection.videoProfile?.lowercased().contains("main 10") == true || inspection.videoProfile?.lowercased().contains("main10") == true else {
-                throw RenderOutputValidationError.mismatch(field: "video profile", expected: "HEVC Main 10", observed: inspection.videoProfile ?? "missing")
+            let expectedVideoTag = expectsH264 ? "avc1" : "hvc1"
+            guard inspection.videoCodecTag?.lowercased() == expectedVideoTag else {
+                throw RenderOutputValidationError.mismatch(field: "video tag", expected: expectedVideoTag, observed: inspection.videoCodecTag ?? "missing")
+            }
+            if expectsH264 {
+                guard inspection.videoProfile?.lowercased().contains("high") == true else {
+                    throw RenderOutputValidationError.mismatch(field: "video profile", expected: "H.264 High", observed: inspection.videoProfile ?? "missing")
+                }
+            } else {
+                guard inspection.videoProfile?.lowercased().contains("main 10") == true || inspection.videoProfile?.lowercased().contains("main10") == true else {
+                    throw RenderOutputValidationError.mismatch(field: "video profile", expected: "HEVC Main 10", observed: inspection.videoProfile ?? "missing")
+                }
             }
             guard inspection.audioCodecName?.lowercased() == "aac" else {
                 throw RenderOutputValidationError.mismatch(field: "audio codec", expected: "AAC", observed: inspection.audioCodecName ?? "missing")

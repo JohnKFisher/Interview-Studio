@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 
 enum RecordingFirstStage: String, CaseIterable, Identifiable {
     case capture
-    case refine
     case assign
+    case refine
     case finish
 
     var id: String { rawValue }
@@ -111,6 +111,47 @@ private extension InterviewStudioWorkspaceModel {
         recordingFirstCandidates.filter { $0.reviewState != .discarded }
     }
 
+    var recordingFirstAssignedCandidates: [AnswerCandidate] {
+        guard let session = recordingFirstSession else { return [] }
+        var assignedQuestionByCandidate: [UUID: String] = [:]
+        for answer in session.answers.values {
+            if let candidateID = answer.assignedCandidateID {
+                assignedQuestionByCandidate[candidateID] = answer.questionKey
+            }
+        }
+        return recordingFirstActiveCandidates
+            .filter { assignedQuestionByCandidate[$0.id] != nil }
+            .sorted { left, right in
+                let leftQuestion = assignedQuestionByCandidate[left.id]
+                let rightQuestion = assignedQuestionByCandidate[right.id]
+                let leftOrder = leftQuestion.flatMap { questionKey in project.activeQuestions.firstIndex(where: { question in question.questionKey == questionKey }) } ?? Int.max
+                let rightOrder = rightQuestion.flatMap { questionKey in project.activeQuestions.firstIndex(where: { question in question.questionKey == questionKey }) } ?? Int.max
+                if leftOrder != rightOrder { return leftOrder < rightOrder }
+                if left.sourceOrder != right.sourceOrder { return left.sourceOrder < right.sourceOrder }
+                return left.id.uuidString < right.id.uuidString
+            }
+    }
+
+    var recordingFirstUnapprovedAssignedCandidates: [AnswerCandidate] {
+        recordingFirstAssignedCandidates.filter { !recordingFirstCandidateIsReady($0) }
+    }
+
+    func recordingFirstCandidateIsReady(_ candidate: AnswerCandidate) -> Bool {
+        RecordingFirstWorkflow.refinedBoundariesAreValid(
+            for: candidate,
+            sourceDurationUS: recordingFirstSession?.recordings.first(where: { $0.id == candidate.sourceRecordingID })?.mediaSignature.durationMicroseconds
+        )
+    }
+
+    func recordingFirstAssignedQuestionKey(for candidateID: UUID) -> String? {
+        recordingFirstSession?.answers.values.first { $0.assignedCandidateID == candidateID }?.questionKey
+    }
+
+    func recordingFirstAssignedQuestionLabel(for candidateID: UUID) -> String? {
+        guard let key = recordingFirstAssignedQuestionKey(for: candidateID) else { return nil }
+        return project.activeQuestions.first(where: { $0.questionKey == key })?.displayText ?? key
+    }
+
     var recordingFirstDiscardedCandidates: [AnswerCandidate] {
         recordingFirstCandidates.filter { $0.reviewState == .discarded }
     }
@@ -177,12 +218,15 @@ private extension InterviewStudioWorkspaceModel {
         let safe = candidate.safeRange
         let start = min(max(visible?.start.microseconds ?? 0, 0), duration)
         let end = min(max(visible?.end.microseconds ?? duration, start), duration)
+        let previewBoundaries = candidate.refinedBoundaries ?? visible.flatMap {
+            RecordingFirstWorkflow.reviewBoundaries(visible: $0, sourceDurationUS: duration)
+        }
         return SelectedTimelineRange(
             durationUS: duration,
             visibleStartUS: start,
             visibleEndUS: end,
-            safeLeadingStartUS: candidate.refinedBoundaries == nil ? nil : safe?.start.microseconds,
-            safeTrailingEndUS: candidate.refinedBoundaries == nil ? nil : safe?.end.microseconds
+            safeLeadingStartUS: previewBoundaries?.safeLeadingStart.microseconds ?? safe?.start.microseconds,
+            safeTrailingEndUS: previewBoundaries?.safeTrailingEnd.microseconds ?? safe?.end.microseconds
         )
     }
 
@@ -230,17 +274,21 @@ private extension InterviewStudioWorkspaceModel {
         player?.pause()
     }
 
-    func recordingFirstSelectCandidate(_ candidateID: UUID) {
+    func recordingFirstSelectCandidate(_ candidateID: UUID, autoplayProvisionalPreview: Bool = false) {
         guard let candidate = recordingFirstSession?.candidates.first(where: { $0.id == candidateID }) else { return }
+        stopPreview()
         recordingFirstSelectedCandidateID = candidateID
         selectedRecordingID = candidate.sourceRecordingID
         recordingFirstPreviewSourceRecordingID = nil
-        player?.pause()
         recordingFirstCutStartUS = nil
         recordingFirstCutEndUS = nil
-        _ = recordingFirstPreparePreviewSource(for: candidate)
-        if let start = candidate.visibleRange?.start.microseconds {
-            seek(to: start)
+        if autoplayProvisionalPreview {
+            recordingFirstPlaySelectedCandidate(withBuffers: true, provisionalIOContext: true)
+        } else {
+            _ = recordingFirstPreparePreviewSource(for: candidate)
+            if let start = candidate.visibleRange?.start.microseconds {
+                seek(to: start)
+            }
         }
     }
 
@@ -319,6 +367,12 @@ private extension InterviewStudioWorkspaceModel {
               let candidateIndex = sessions[sessionIndex].candidates.lastIndex(where: { $0.sourceRecordingID == recording.id && $0.reviewState != .discarded }) else {
             return
         }
+        let candidateID = sessions[sessionIndex].candidates[candidateIndex].id
+        guard !sessions[sessionIndex].answers.values.contains(where: { $0.assignedCandidateID == candidateID }) else {
+            errorMessage = "Unassign this answer before undoing its captured clip."
+            return
+        }
+        sessions[sessionIndex].candidates[candidateIndex].extensions["recording_first_previous_review_state"] = .string(sessions[sessionIndex].candidates[candidateIndex].reviewState.rawValue)
         sessions[sessionIndex].candidates[candidateIndex].reviewState = .discarded
         sessions[sessionIndex].candidates[candidateIndex].updatedAt = Date()
         sessions[sessionIndex].revision += 1
@@ -349,10 +403,9 @@ private extension InterviewStudioWorkspaceModel {
         }
         updateRecordingFirstState(recordingID: recording.id, state: .finished, provisionalInPointUS: nil)
         recordingFirstNeedsFinishConfirmation = false
-        recordingFirstStage = .refine
         recordingFirstSelectedCandidateID = sessions[sessionIndex].candidates.first(where: { $0.sourceRecordingID == recording.id && $0.reviewState != .discarded })?.id
         player?.pause()
-        progressMessage = "\(recording.originalFilename) is finished. Review its clips next."
+        progressMessage = "\(recording.originalFilename) is finished. Assign its clips when ready."
         flushToDocument()
         return true
     }
@@ -360,14 +413,12 @@ private extension InterviewStudioWorkspaceModel {
     private func appendRecordingFirstCandidate(_ segment: CandidateSegment, recordingID: UUID) {
         guard let sessionIndex = sessions.firstIndex(where: { $0.id == selectedSessionID }),
               let recording = sessions[sessionIndex].recordings.first(where: { $0.id == recordingID }) else { return }
-        var candidate = RecordingFirstWorkflow.makeCandidate(
+        let candidate = RecordingFirstWorkflow.makeCandidate(
             segment: segment,
             recording: recording,
             clipNumber: sessions[sessionIndex].nextClipNumber(for: recordingID),
             sourceOrder: sessions[sessionIndex].candidates.count
         )
-        let durationUS = recording.mediaSignature.durationMicroseconds ?? segment.end.microseconds
-        candidate.refinedBoundaries = RecordingFirstWorkflow.reviewBoundaries(visible: segment, sourceDurationUS: durationUS)
         sessions[sessionIndex].candidates.append(candidate)
         sessions[sessionIndex].revision += 1
         recordingFirstSelectedCandidateID = candidate.id
@@ -375,13 +426,14 @@ private extension InterviewStudioWorkspaceModel {
         flushToDocument()
     }
 
-    func recordingFirstPlaySelectedCandidate(withBuffers: Bool) {
+    func recordingFirstPlaySelectedCandidate(withBuffers: Bool, provisionalIOContext: Bool = false) {
         guard let candidate = recordingFirstSelectedCandidate else { return }
         guard let sourceURL = recordingFirstPreparePreviewSource(for: candidate), player != nil else {
             errorMessage = "The source recording is not available for preview. Select the recording again or recover it."
             return
         }
-        let segments = RecordingFirstWorkflow.previewSegments(for: candidate, withBuffers: withBuffers)
+        let sourceDurationUS = recordingFirstSession?.recordings.first(where: { $0.id == candidate.sourceRecordingID })?.mediaSignature.durationMicroseconds
+        let segments = RecordingFirstWorkflow.previewSegments(for: candidate, withBuffers: withBuffers, sourceDurationUS: sourceDurationUS, provisionalIOContext: provisionalIOContext)
         guard let first = segments.first, first.isValid else {
             errorMessage = "This clip does not have a valid preview range yet."
             return
@@ -439,16 +491,26 @@ private extension InterviewStudioWorkspaceModel {
         }
     }
 
-    func recordingFirstApproveSelectedCandidate() {
-        guard requireRecordingFirstEditingSession() else { return }
+    @discardableResult
+    func recordingFirstApproveSelectedCandidate() -> Bool {
+        guard requireRecordingFirstEditingSession() else { return false }
         guard let candidateID = recordingFirstSelectedCandidateID,
               let sessionIndex = sessions.firstIndex(where: { $0.id == selectedSessionID }),
-              let candidateIndex = sessions[sessionIndex].candidates.firstIndex(where: { $0.id == candidateID }) else { return }
+              let candidateIndex = sessions[sessionIndex].candidates.firstIndex(where: { $0.id == candidateID }) else { return false }
         var candidate = sessions[sessionIndex].candidates[candidateIndex]
         guard let visible = candidate.visibleRange, visible.isValid,
               candidate.retainedSegments.allSatisfy({ $0.isValid && $0.start >= visible.start && $0.end <= visible.end }) else {
             errorMessage = "The answer boundaries are invalid. Set a positive range before approving."
-            return
+            return false
+        }
+        if candidate.refinedBoundaries == nil {
+            guard let recording = sessions[sessionIndex].recordings.first(where: { $0.id == candidate.sourceRecordingID }),
+                  let duration = recording.mediaSignature.durationMicroseconds,
+                  let boundaries = RecordingFirstWorkflow.reviewBoundaries(visible: visible, sourceDurationUS: duration) else {
+                errorMessage = "The source duration is unavailable, so this clip cannot be approved yet."
+                return false
+            }
+            candidate.refinedBoundaries = boundaries
         }
         if candidate.retainedSegments.isEmpty {
             candidate.retainedSegments = [visible]
@@ -456,9 +518,11 @@ private extension InterviewStudioWorkspaceModel {
         candidate.reviewState = .approved
         candidate.updatedAt = Date()
         sessions[sessionIndex].candidates[candidateIndex] = candidate
+        syncRecordingFirstAssignedAnswerState(candidateID: candidateID, in: &sessions[sessionIndex])
         sessions[sessionIndex].revision += 1
         progressMessage = "\(candidate.label) approved."
         flushToDocument()
+        return true
     }
 
     func recordingFirstSkipSelectedCandidate() {
@@ -477,7 +541,16 @@ private extension InterviewStudioWorkspaceModel {
         guard requireRecordingFirstEditingSession() else { return }
         guard let sessionIndex = sessions.firstIndex(where: { $0.id == selectedSessionID }),
               let candidateIndex = sessions[sessionIndex].candidates.firstIndex(where: { $0.id == candidateID }) else { return }
-        sessions[sessionIndex].candidates[candidateIndex].reviewState = .needsReview
+        let previousState: CandidateReviewState
+        if case .string(let rawValue)? = sessions[sessionIndex].candidates[candidateIndex].extensions["recording_first_previous_review_state"],
+           let restoredState = CandidateReviewState(rawValue: rawValue),
+           restoredState != .discarded {
+            previousState = restoredState
+        } else {
+            previousState = .needsReview
+        }
+        sessions[sessionIndex].candidates[candidateIndex].reviewState = previousState
+        sessions[sessionIndex].candidates[candidateIndex].extensions.removeValue(forKey: "recording_first_previous_review_state")
         sessions[sessionIndex].candidates[candidateIndex].updatedAt = Date()
         sessions[sessionIndex].revision += 1
         recordingFirstSelectedCandidateID = candidateID
@@ -491,8 +564,12 @@ private extension InterviewStudioWorkspaceModel {
         guard let candidateID = recordingFirstSelectedCandidateID,
               let sessionIndex = sessions.firstIndex(where: { $0.id == selectedSessionID }),
               let candidateIndex = sessions[sessionIndex].candidates.firstIndex(where: { $0.id == candidateID }) else { return }
+        if state == .discarded {
+            sessions[sessionIndex].candidates[candidateIndex].extensions["recording_first_previous_review_state"] = .string(sessions[sessionIndex].candidates[candidateIndex].reviewState.rawValue)
+        }
         sessions[sessionIndex].candidates[candidateIndex].reviewState = state
         sessions[sessionIndex].candidates[candidateIndex].updatedAt = Date()
+        syncRecordingFirstAssignedAnswerState(candidateID: candidateID, in: &sessions[sessionIndex])
         sessions[sessionIndex].revision += 1
         progressMessage = message
         flushToDocument()
@@ -528,6 +605,7 @@ private extension InterviewStudioWorkspaceModel {
         if updated.reviewState == .approved { updated.reviewState = .needsReview }
         updated.updatedAt = Date()
         sessions[sessionIndex].candidates[candidateIndex] = updated
+        syncRecordingFirstAssignedAnswerState(candidateID: candidateID, in: &sessions[sessionIndex])
         sessions[sessionIndex].revision += 1
         flushToDocument()
     }
@@ -576,6 +654,7 @@ private extension InterviewStudioWorkspaceModel {
         if updated.reviewState == .approved { updated.reviewState = .needsReview }
         updated.updatedAt = Date()
         sessions[sessionIndex].candidates[candidateIndex] = updated
+        syncRecordingFirstAssignedAnswerState(candidateID: candidateID, in: &sessions[sessionIndex])
         sessions[sessionIndex].revision += 1
         progressMessage = "Restored the original In/Out marks and 2-second transition handles."
         flushToDocument()
@@ -603,6 +682,7 @@ private extension InterviewStudioWorkspaceModel {
         if updated.reviewState == .approved { updated.reviewState = .needsReview }
         updated.updatedAt = Date()
         sessions[sessionIndex].candidates[candidateIndex] = updated
+        syncRecordingFirstAssignedAnswerState(candidateID: candidateID, in: &sessions[sessionIndex])
         sessions[sessionIndex].revision += 1
         progressMessage = resetToDefaults ? "Transition handles reset to 2 seconds before and after the In/Out marks." : "Transition handle adjusted."
         flushToDocument()
@@ -671,6 +751,7 @@ private extension InterviewStudioWorkspaceModel {
             sessions[sessionIndex].candidates[candidateIndex].reviewState = .needsReview
         }
         sessions[sessionIndex].candidates[candidateIndex].updatedAt = Date()
+        syncRecordingFirstAssignedAnswerState(candidateID: candidateID, in: &sessions[sessionIndex])
         sessions[sessionIndex].revision += 1
         recordingFirstCutStartUS = nil
         recordingFirstCutEndUS = nil
@@ -750,11 +831,26 @@ private extension InterviewStudioWorkspaceModel {
         guard requireRecordingFirstEditingSession() else { return }
         guard let sessionIndex = sessions.firstIndex(where: { $0.id == selectedSessionID }),
               var answer = sessions[sessionIndex].answers[questionKey] else { return }
+        let candidateID = answer.assignedCandidateID
         answer.assignedCandidateID = nil
         answer.state = .notStarted
         sessions[sessionIndex].answers[questionKey] = answer
+        if let candidateID,
+           let candidateIndex = sessions[sessionIndex].candidates.firstIndex(where: { $0.id == candidateID }),
+           sessions[sessionIndex].candidates[candidateIndex].reviewState == .inProgress {
+            sessions[sessionIndex].candidates[candidateIndex].reviewState = .unreviewed
+            sessions[sessionIndex].candidates[candidateIndex].updatedAt = Date()
+        }
         sessions[sessionIndex].revision += 1
         flushToDocument()
+    }
+
+    private func syncRecordingFirstAssignedAnswerState(candidateID: UUID, in session: inout InterviewSession) {
+        guard let candidate = session.candidates.first(where: { $0.id == candidateID }) else { return }
+        for questionKey in session.answers.keys {
+            guard session.answers[questionKey]?.assignedCandidateID == candidateID else { continue }
+            session.answers[questionKey]?.state = candidate.reviewState == .approved ? .complete : .inProgress
+        }
     }
 
     func recordingFirstEditAssignedCandidate(_ candidateID: UUID) {
@@ -1130,8 +1226,8 @@ struct RecordingFirstWorkspaceView: View {
     private func shortcut(for stage: RecordingFirstStage) -> KeyEquivalent {
         switch stage {
         case .capture: return "1"
-        case .refine: return "2"
-        case .assign: return "3"
+        case .assign: return "2"
+        case .refine: return "3"
         case .finish: return "4"
         }
     }
@@ -1313,7 +1409,7 @@ private struct RecordingFirstCandidateStrip: View {
                         ForEach(model.recordingFirstActiveCandidates) { candidate in
                             Button {
                                 model.recordingFirstSelectCandidate(candidate.id)
-                                model.recordingFirstStage = .refine
+                                model.recordingFirstStage = .assign
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(candidate.label).font(.headline)
@@ -1399,8 +1495,9 @@ private struct RecordingFirstRefineView: View {
                                 .buttonStyle(.borderedProminent)
                             Button("Preview With Buffers", systemImage: "play.circle") { model.recordingFirstPlaySelectedCandidate(withBuffers: true) }
                             Button("Approve & Next", systemImage: "checkmark") {
-                                model.recordingFirstApproveSelectedCandidate()
-                                selectNextCandidate()
+                                if model.recordingFirstApproveSelectedCandidate() {
+                                    selectNextCandidate()
+                                }
                             }
                             .disabled(!model.recordingFirstCanEdit || model.recordingFirstSelectedCandidate?.reviewState == .discarded)
                             Button("Skip for Now") {
@@ -1432,7 +1529,7 @@ private struct RecordingFirstRefineView: View {
             }
             ToolbarItem {
                 Button("Assign Answers", systemImage: "arrow.right.circle") { model.recordingFirstStage = .assign }
-                    .disabled(model.recordingFirstActiveCandidates.isEmpty)
+                    .disabled(model.recordingFirstAssignedCandidates.isEmpty)
             }
         }
         .task(id: model.recordingFirstRecording?.id) {
@@ -1442,11 +1539,11 @@ private struct RecordingFirstRefineView: View {
 
     private var refineQueue: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Clips to review")
+            Text("Assigned clips to review")
                 .font(.headline)
                 .padding(12)
             List(selection: $model.recordingFirstSelectedCandidateID) {
-                ForEach(model.recordingFirstActiveCandidates) { candidate in
+                ForEach(model.recordingFirstAssignedCandidates) { candidate in
                     Button {
                         model.recordingFirstSelectCandidate(candidate.id)
                     } label: {
@@ -1769,10 +1866,16 @@ private struct RecordingFirstRefineView: View {
     }
 
     private func selectNextCandidate() {
-        guard let current = model.recordingFirstSelectedCandidateID,
-              let index = model.recordingFirstActiveCandidates.firstIndex(where: { $0.id == current }),
-              index + 1 < model.recordingFirstActiveCandidates.count else { return }
-        model.recordingFirstSelectCandidate(model.recordingFirstActiveCandidates[index + 1].id)
+        let queue = model.recordingFirstAssignedCandidates
+        guard !queue.isEmpty else { return }
+        if let current = model.recordingFirstSelectedCandidateID,
+           let index = queue.firstIndex(where: { $0.id == current }) {
+            if let next = queue[(index + 1)...].first(where: { !model.recordingFirstCandidateIsReady($0) }) {
+                model.recordingFirstSelectCandidate(next.id)
+            }
+        } else if let first = queue.first(where: { !model.recordingFirstCandidateIsReady($0) }) {
+            model.recordingFirstSelectCandidate(first.id)
+        }
     }
 
     private func selectNextRecording() {
@@ -1790,27 +1893,42 @@ private struct RecordingFirstAssignView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Approved clips")
+                Text("Captured clips")
                     .font(.headline)
-                Text("Drag a clip onto a question. A question can have one answer at a time.")
+                Text("Drag any active clip onto a question. Assignment is provisional until refinement is approved.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 List(selection: $model.recordingFirstSelectedCandidateID) {
-                    ForEach(model.recordingFirstActiveCandidates.filter { $0.reviewState == .approved }) { candidate in
+                    ForEach(model.recordingFirstActiveCandidates) { candidate in
+                        let wasSelected = model.recordingFirstSelectedCandidateID == candidate.id
+                        let replaySelectedCandidate = TapGesture().onEnded {
+                            guard wasSelected else { return }
+                            model.recordingFirstSelectCandidate(candidate.id, autoplayProvisionalPreview: true)
+                        }
                         if model.recordingFirstCanEdit {
-                            CandidateAssignRow(candidate: candidate, isAssigned: model.recordingFirstSession?.answers.values.contains(where: { $0.assignedCandidateID == candidate.id }) == true)
+                            CandidateAssignRow(
+                                candidate: candidate,
+                                assignedQuestion: model.recordingFirstAssignedQuestionLabel(for: candidate.id),
+                                isReady: model.recordingFirstCandidateIsReady(candidate)
+                            )
                                 .tag(candidate.id)
                                 .draggable(candidate.id.uuidString)
+                                .simultaneousGesture(replaySelectedCandidate)
                         } else {
-                            CandidateAssignRow(candidate: candidate, isAssigned: model.recordingFirstSession?.answers.values.contains(where: { $0.assignedCandidateID == candidate.id }) == true)
+                            CandidateAssignRow(
+                                candidate: candidate,
+                                assignedQuestion: model.recordingFirstAssignedQuestionLabel(for: candidate.id),
+                                isReady: model.recordingFirstCandidateIsReady(candidate)
+                            )
                                 .tag(candidate.id)
+                                .simultaneousGesture(replaySelectedCandidate)
                         }
                     }
                 }
                 .listStyle(.sidebar)
                 .onChange(of: model.recordingFirstSelectedCandidateID) { _, candidateID in
                     guard let candidateID else { return }
-                    model.recordingFirstSelectCandidate(candidateID)
+                    model.recordingFirstSelectCandidate(candidateID, autoplayProvisionalPreview: true)
                 }
             }
             .frame(minWidth: 285, idealWidth: 335, maxWidth: 390)
@@ -1835,18 +1953,20 @@ private struct RecordingFirstAssignView: View {
         }
         .toolbar {
             ToolbarItem {
-                Button("Refine Unreviewed", systemImage: "slider.horizontal.3") {
+                Button("Refine Assigned", systemImage: "slider.horizontal.3") {
                     model.recordingFirstStage = .refine
-                    if let candidate = model.recordingFirstActiveCandidates.first(where: { $0.reviewState != .approved }) {
+                    if let candidate = model.recordingFirstUnapprovedAssignedCandidates.first {
                         model.recordingFirstSelectCandidate(candidate.id)
                     }
                 }
+                .disabled(model.recordingFirstUnapprovedAssignedCandidates.isEmpty)
             }
             ToolbarItem {
                 Button("Finish", systemImage: "checkmark.seal") { model.recordingFirstStage = .finish }
             }
         }
     }
+
 }
 
 private struct RecordingFirstAssignPreview: View {
@@ -1860,7 +1980,7 @@ private struct RecordingFirstAssignPreview: View {
             if let candidate = model.recordingFirstSelectedCandidate {
                 Text(candidate.label)
                     .font(.title3.weight(.semibold))
-                Text("Play the selected answer to hear its audio before assigning it.")
+                Text("Click a clip to hear its provisional answer with context. Refinement happens after assignment.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -1879,24 +1999,24 @@ private struct RecordingFirstAssignPreview: View {
                 }
 
                 HStack {
-                    Button("Play Selected Clip", systemImage: "play.fill") {
-                        model.recordingFirstPlaySelectedCandidate(withBuffers: false)
+                    Button("Replay Clip With Context", systemImage: "play.fill") {
+                        model.recordingFirstPlaySelectedCandidate(withBuffers: true, provisionalIOContext: true)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.player == nil || model.recordingFirstPreviewSourceRecordingID != candidate.sourceRecordingID)
 
                     Button("Pause", systemImage: "pause.fill") {
-                        model.player?.pause()
+                        model.stopPreview()
                     }
                     .disabled(model.player == nil || model.recordingFirstPreviewSourceRecordingID != candidate.sourceRecordingID)
                 }
 
-                Text("Playback uses the reviewed clip range and skips any saved internal cuts. It does not change the package or source recording.")
+                Text("Playback uses the provisional In/Out range with context. It does not change the package or source recording.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
                 ContentUnavailableView(
-                    "Select an approved clip",
+                    "Select a clip",
                     systemImage: "play.rectangle",
                     description: Text("Choose a clip on the left to inspect and hear it before assigning it to a question.")
                 )
@@ -1910,7 +2030,8 @@ private struct RecordingFirstAssignPreview: View {
 
 private struct CandidateAssignRow: View {
     let candidate: AnswerCandidate
-    let isAssigned: Bool
+    let assignedQuestion: String?
+    let isReady: Bool
 
     var body: some View {
         Label {
@@ -1919,14 +2040,17 @@ private struct CandidateAssignRow: View {
                 Text(candidate.visibleRange.map { String(format: "%.1f seconds", Double($0.duration.microseconds) / 1_000_000) } ?? "Needs boundaries")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if isAssigned {
-                    Text("Assigned")
+                Text(isReady ? "Refined and approved" : candidate.reviewState == .discarded ? "Discarded" : "Refine pending")
+                    .font(.caption2)
+                    .foregroundStyle(isReady ? .green : .secondary)
+                if let assignedQuestion {
+                    Text("Assigned to \(assignedQuestion)")
                         .font(.caption2)
                         .foregroundStyle(.tint)
                 }
             }
         } icon: {
-            Image(systemName: isAssigned ? "checkmark.circle.fill" : "circle.dashed")
+            Image(systemName: assignedQuestion == nil ? "circle.dashed" : "checkmark.circle.fill")
         }
     }
 }
@@ -1942,11 +2066,13 @@ private struct QuestionAssignmentRow: View {
 
     var body: some View {
         HStack {
-            Image(systemName: assigned == nil ? "circle" : "checkmark.circle.fill")
-                .foregroundStyle(assigned == nil ? Color.secondary : Color.green)
+            Image(systemName: assigned == nil ? "circle" : assigned.map { model.recordingFirstCandidateIsReady($0) } == true ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(assigned == nil ? Color.secondary : assigned.map { model.recordingFirstCandidateIsReady($0) } == true ? Color.green : Color.orange)
             VStack(alignment: .leading, spacing: 3) {
                 Text(question.displayText).lineLimit(2)
-                Text(assigned?.label ?? "Unanswered")
+                Text(assigned.map { candidate in
+                    model.recordingFirstCandidateIsReady(candidate) ? "\(candidate.label) · Ready" : "\(candidate.label) · Refine Pending"
+                } ?? "Unanswered")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1963,6 +2089,7 @@ private struct QuestionAssignmentRow: View {
             }
         }
         .padding(.vertical, 5)
+        .contentShape(Rectangle())
         .dropDestination(for: String.self) { ids, _ in
             guard model.recordingFirstCanEdit else { return false }
             guard let idString = ids.first, let id = UUID(uuidString: idString) else { return false }
@@ -1988,6 +2115,7 @@ private struct RecordingFirstFinishView: View {
                 readinessCard
                 questionCoverage
                 sourceCoverage
+                movieTitles
                 HStack {
                     if model.selectedSession?.lifecycle == .locked {
                         Button("Unlock Age Entry", systemImage: "lock.open") { model.recordingFirstUnlock() }
@@ -2005,6 +2133,21 @@ private struct RecordingFirstFinishView: View {
                     }
                     Button("Render Final Movie…", systemImage: "film") { model.renderFinalMovie() }
                         .disabled(model.sessions.filter(\.isActive).contains(where: { $0.lifecycle != .locked }) || model.isRenderingFinalMovie)
+
+                    Picker(
+                        "Export Profile",
+                        selection: Binding(
+                            get: { model.project.assemblySettings.renderSettings.selectedExportProfileID },
+                            set: { model.setExportProfile($0) }
+                        )
+                    ) {
+                        ForEach(ExportProfileID.allCases) { profile in
+                            Text(profile.displayName).tag(profile.rawValue)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(model.isBusy || model.isRenderingFinalMovie)
+                    .help("Choose the resolution, frame rate, color range, and compression profile for the next final render")
                 }
                 if model.selectedSession?.lifecycle == .locked {
                     Label("Locked for publication. The final movie still uses the protected renderer when you choose Render Final Movie.", systemImage: "checkmark.seal.fill")
@@ -2012,6 +2155,33 @@ private struct RecordingFirstFinishView: View {
                 }
             }
             .padding(24)
+        }
+    }
+
+    private var movieTitles: some View {
+        GroupBox("Movie titles") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("These titles are rendered on the opening and closing cards. The “Age 9” label is the interview-year overlay; change that from Age Entry → Change Age… above.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                TextField(
+                    "Opening card title",
+                    text: Binding(
+                        get: { model.project.assemblySettings.openingTitle },
+                        set: { model.setOpeningTitle($0) }
+                    )
+                )
+
+                TextField(
+                    "Closing card title",
+                    text: Binding(
+                        get: { model.project.assemblySettings.closingTitle },
+                        set: { model.setClosingTitle($0) }
+                    )
+                )
+            }
         }
     }
 
@@ -2084,13 +2254,15 @@ private struct CandidateComparisonView: View {
     @ObservedObject var model: InterviewStudioWorkspaceModel
     let comparison: CandidateComparison
     @Environment(\.dismiss) private var dismiss
+    @State private var previewCandidateID: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("This question already has an answer")
                 .font(.title2.weight(.semibold))
-            Text("Compare the two clips, then keep the current answer or explicitly replace it. Nothing starts playing automatically.")
+            Text("Preview both clips, then keep the current answer or explicitly replace it. Nothing starts playing automatically.")
                 .foregroundStyle(.secondary)
+            videoPreview
             HStack(alignment: .top, spacing: 12) {
                 comparisonCard(title: "Current", candidate: comparison.current)
                 comparisonCard(title: "New Candidate", candidate: comparison.proposed)
@@ -2107,6 +2279,57 @@ private struct CandidateComparisonView: View {
         }
         .padding(24)
         .frame(width: 720)
+        .onAppear {
+            previewCandidateID = comparison.current.id
+            model.recordingFirstSelectCandidate(comparison.current.id)
+        }
+        .onDisappear {
+            model.stopPreview()
+        }
+    }
+
+    private var videoPreview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Video Preview")
+                    .font(.headline)
+                Spacer()
+                Text(previewCandidateTitle ?? "Choose a clip")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let candidate = previewCandidate,
+               model.recordingFirstSelectedCandidateID == candidate.id,
+               model.recordingFirstPreviewSourceRecordingID == candidate.sourceRecordingID,
+               let player = model.player {
+                RecordingFirstPlayerContainer(player: player)
+                    .frame(minHeight: 190, idealHeight: 220, maxHeight: 260)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityLabel("Video preview for \(previewCandidateTitle ?? "selected clip")")
+            } else {
+                ContentUnavailableView(
+                    previewCandidate == nil ? "Select a clip to preview" : "Video preview unavailable",
+                    systemImage: "video.slash",
+                    description: Text(previewCandidate == nil
+                        ? "Choose either answer to load its video here."
+                        : "The selected answer's source recording could not be loaded.")
+                )
+                .frame(minHeight: 190)
+            }
+        }
+    }
+
+    private var previewCandidate: AnswerCandidate? {
+        guard let previewCandidateID else { return nil }
+        if comparison.current.id == previewCandidateID { return comparison.current }
+        if comparison.proposed.id == previewCandidateID { return comparison.proposed }
+        return nil
+    }
+
+    private var previewCandidateTitle: String? {
+        guard let previewCandidate else { return nil }
+        return previewCandidate.id == comparison.current.id ? "Current Answer" : "New Candidate"
     }
 
     private func comparisonCard(title: String, candidate: AnswerCandidate) -> some View {
@@ -2116,9 +2339,9 @@ private struct CandidateComparisonView: View {
             Text(candidate.visibleRange.map { String(format: "%.2f seconds", Double($0.duration.microseconds) / 1_000_000) } ?? "Unknown duration")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Button("Play") {
-                model.recordingFirstSelectCandidate(candidate.id)
-                model.recordingFirstPlaySelectedCandidate(withBuffers: false)
+            Button("Preview \(title)") {
+                previewCandidateID = candidate.id
+                model.recordingFirstSelectCandidate(candidate.id, autoplayProvisionalPreview: true)
             }
             .buttonStyle(.bordered)
             if let transcript = candidate.transcript?.text, !transcript.isEmpty {

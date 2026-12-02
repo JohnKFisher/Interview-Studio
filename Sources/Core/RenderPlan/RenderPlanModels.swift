@@ -69,6 +69,88 @@ public struct ExportProfile: Codable, Hashable, Sendable {
     public var colorMatrix: String
     public var containerExtension: String
 
+    /// An optional average video bitrate used for the final delivery-chunk
+    /// encode. Intermediate segments intentionally keep the current quality
+    /// recipe so a compact delivery profile does not compress the same media
+    /// twice at its lower target.
+    public var targetVideoBitrateBitsPerSecond: Int?
+    public var filenameSuffix: String
+
+    public init(
+        profileID: String,
+        width: Int,
+        height: Int,
+        frameRate: Double,
+        dynamicRange: String,
+        codec: String,
+        colorPrimaries: String,
+        colorTransfer: String,
+        colorMatrix: String,
+        containerExtension: String,
+        targetVideoBitrateBitsPerSecond: Int? = nil,
+        filenameSuffix: String = ""
+    ) {
+        self.profileID = profileID
+        self.width = width
+        self.height = height
+        self.frameRate = frameRate
+        self.dynamicRange = dynamicRange
+        self.codec = codec
+        self.colorPrimaries = colorPrimaries
+        self.colorTransfer = colorTransfer
+        self.colorMatrix = colorMatrix
+        self.containerExtension = containerExtension
+        self.targetVideoBitrateBitsPerSecond = targetVideoBitrateBitsPerSecond
+        self.filenameSuffix = filenameSuffix
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case profileID
+        case width
+        case height
+        case frameRate
+        case dynamicRange
+        case codec
+        case colorPrimaries
+        case colorTransfer
+        case colorMatrix
+        case containerExtension
+        case targetVideoBitrateBitsPerSecond
+        case filenameSuffix
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        profileID = try container.decode(String.self, forKey: .profileID)
+        width = try container.decode(Int.self, forKey: .width)
+        height = try container.decode(Int.self, forKey: .height)
+        frameRate = try container.decode(Double.self, forKey: .frameRate)
+        dynamicRange = try container.decode(String.self, forKey: .dynamicRange)
+        codec = try container.decode(String.self, forKey: .codec)
+        colorPrimaries = try container.decode(String.self, forKey: .colorPrimaries)
+        colorTransfer = try container.decode(String.self, forKey: .colorTransfer)
+        colorMatrix = try container.decode(String.self, forKey: .colorMatrix)
+        containerExtension = try container.decode(String.self, forKey: .containerExtension)
+        targetVideoBitrateBitsPerSecond = try container.decodeIfPresent(Int.self, forKey: .targetVideoBitrateBitsPerSecond)
+        filenameSuffix = try container.decodeIfPresent(String.self, forKey: .filenameSuffix) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(profileID, forKey: .profileID)
+        try container.encode(width, forKey: .width)
+        try container.encode(height, forKey: .height)
+        try container.encode(frameRate, forKey: .frameRate)
+        try container.encode(dynamicRange, forKey: .dynamicRange)
+        try container.encode(codec, forKey: .codec)
+        try container.encode(colorPrimaries, forKey: .colorPrimaries)
+        try container.encode(colorTransfer, forKey: .colorTransfer)
+        try container.encode(colorMatrix, forKey: .colorMatrix)
+        try container.encode(containerExtension, forKey: .containerExtension)
+        try container.encodeIfPresent(targetVideoBitrateBitsPerSecond, forKey: .targetVideoBitrateBitsPerSecond)
+        try container.encode(filenameSuffix, forKey: .filenameSuffix)
+    }
+
     public static let appleHLG4K60 = ExportProfile(
         profileID: "apple_hlg_4k60",
         width: 3840,
@@ -80,6 +162,36 @@ public struct ExportProfile: Codable, Hashable, Sendable {
         colorTransfer: "arib-std-b67",
         colorMatrix: "bt2020nc",
         containerExtension: "mov"
+    )
+
+    public static let compactHLG4K60 = ExportProfile(
+        profileID: "compact_hlg_4k60_40mbps",
+        width: 3840,
+        height: 2160,
+        frameRate: 60,
+        dynamicRange: "hdr_hlg",
+        codec: "hevc_main10",
+        colorPrimaries: "bt2020",
+        colorTransfer: "arib-std-b67",
+        colorMatrix: "bt2020nc",
+        containerExtension: "mov",
+        targetVideoBitrateBitsPerSecond: 40_000_000,
+        filenameSuffix: "compact-4k60"
+    )
+
+    public static let shareSDR720p30 = ExportProfile(
+        profileID: "share_sdr_720p30",
+        width: 1280,
+        height: 720,
+        frameRate: 30,
+        dynamicRange: "sdr",
+        codec: "h264_high",
+        colorPrimaries: "bt709",
+        colorTransfer: "bt709",
+        colorMatrix: "bt709",
+        containerExtension: "mp4",
+        targetVideoBitrateBitsPerSecond: 6_000_000,
+        filenameSuffix: "share-720p30"
     )
 
     public static let rendererTest = ExportProfile(
@@ -94,6 +206,51 @@ public struct ExportProfile: Codable, Hashable, Sendable {
         colorMatrix: "bt2020nc",
         containerExtension: "mov"
     )
+}
+
+public enum ExportProfileID: String, CaseIterable, Identifiable, Sendable {
+    case current4K60 = "apple_hlg_4k60"
+    case compact4K60 = "compact_hlg_4k60_40mbps"
+    case share720p30 = "share_sdr_720p30"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .current4K60:
+            return "Current — 4K / 60 fps"
+        case .compact4K60:
+            return "Compact — 4K / 60 fps (~40 Mb/s)"
+        case .share720p30:
+            return "Sharing — 720p / 30 fps"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .current4K60:
+            return "The existing high-quality 4K/60 HLG HEVC Main10 MOV profile."
+        case .compact4K60:
+            return "The default 4K/60 HLG HEVC Main10 MOV profile, targeting about 40 Mb/s."
+        case .share720p30:
+            return "A smaller 720p/30 SDR H.264 MP4 for ordinary sharing."
+        }
+    }
+
+    public var exportProfile: ExportProfile {
+        switch self {
+        case .current4K60:
+            return .appleHLG4K60
+        case .compact4K60:
+            return .compactHLG4K60
+        case .share720p30:
+            return .shareSDR720p30
+        }
+    }
+
+    public var supportsPlexCompanion: Bool {
+        self != .share720p30
+    }
 }
 
 public struct RenderSettings: Codable, Hashable, Sendable {
@@ -137,6 +294,9 @@ public struct RenderSettings: Codable, Hashable, Sendable {
     public var overlays: OverlaySettings
     public var selectedCardSetID: String
     public var selectedOverlayStyleID: String
+    /// Stored as a string so an unknown future profile can remain intact and
+    /// be surfaced as a render-plan blocker instead of silently changing it.
+    public var selectedExportProfileID: String
 
     public static let `default` = RenderSettings(
         answerTransition: .init(style: "soft_crossfade", durationFrames: 12, fallback: "clean_cut"),
@@ -144,8 +304,60 @@ public struct RenderSettings: Codable, Hashable, Sendable {
         audio: .init(gentleLoudnessMatch: true, targetLUFS: -16.0, truePeakCeilingDBTP: -1.0),
         overlays: .init(showAgeOverlay: true, showQuestionOverlay: false),
         selectedCardSetID: "documentary-paper",
-        selectedOverlayStyleID: "age-lower-third-soft"
+        selectedOverlayStyleID: "age-lower-third-soft",
+        selectedExportProfileID: ExportProfileID.compact4K60.rawValue
     )
+
+    public init(
+        answerTransition: TransitionSettings,
+        questionCardTransition: TransitionSettings,
+        audio: AudioSettings,
+        overlays: OverlaySettings,
+        selectedCardSetID: String,
+        selectedOverlayStyleID: String,
+        selectedExportProfileID: String = ExportProfileID.compact4K60.rawValue
+    ) {
+        self.answerTransition = answerTransition
+        self.questionCardTransition = questionCardTransition
+        self.audio = audio
+        self.overlays = overlays
+        self.selectedCardSetID = selectedCardSetID
+        self.selectedOverlayStyleID = selectedOverlayStyleID
+        self.selectedExportProfileID = selectedExportProfileID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case answerTransition
+        case questionCardTransition
+        case audio
+        case overlays
+        case selectedCardSetID
+        case selectedOverlayStyleID
+        case selectedExportProfileID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        answerTransition = try container.decode(TransitionSettings.self, forKey: .answerTransition)
+        questionCardTransition = try container.decode(TransitionSettings.self, forKey: .questionCardTransition)
+        audio = try container.decode(AudioSettings.self, forKey: .audio)
+        overlays = try container.decode(OverlaySettings.self, forKey: .overlays)
+        selectedCardSetID = try container.decode(String.self, forKey: .selectedCardSetID)
+        selectedOverlayStyleID = try container.decode(String.self, forKey: .selectedOverlayStyleID)
+        selectedExportProfileID = try container.decodeIfPresent(String.self, forKey: .selectedExportProfileID)
+            ?? ExportProfileID.compact4K60.rawValue
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(answerTransition, forKey: .answerTransition)
+        try container.encode(questionCardTransition, forKey: .questionCardTransition)
+        try container.encode(audio, forKey: .audio)
+        try container.encode(overlays, forKey: .overlays)
+        try container.encode(selectedCardSetID, forKey: .selectedCardSetID)
+        try container.encode(selectedOverlayStyleID, forKey: .selectedOverlayStyleID)
+        try container.encode(selectedExportProfileID, forKey: .selectedExportProfileID)
+    }
 }
 
 public enum SequenceNodeType: String, Codable, Sendable {

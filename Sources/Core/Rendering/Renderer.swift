@@ -201,6 +201,11 @@ public final class Renderer: @unchecked Sendable {
     private let assemblyProcessTimeout: TimeInterval = 45 * 60
     private let plexProcessTimeout: TimeInterval = 15 * 60
 
+    private enum VideoEncodingStage {
+        case segment
+        case deliveryChunk
+    }
+
     public init() {
         self.chunkingPolicy = RenderChunkingPolicy(targetDurationSeconds: 60)
     }
@@ -239,10 +244,10 @@ public final class Renderer: @unchecked Sendable {
 
             failureContext = .init(phase: "preflight", detail: "Locating ffmpeg and verifying required filters/codecs.")
             progress(.init(phase: "preflight", detail: "Locating ffmpeg and verifying required filters/codecs."))
-            let preflightResult = try locatePhaseOneFFmpeg(progress: progress)
+            let preflightResult = try locatePhaseOneFFmpeg(for: plan.exportProfile, progress: progress)
             let binaries = preflightResult.binaries
-            guard let videoEncoder = preflightResult.capabilities.preferredPhaseOneVideoEncoder else {
-                throw RendererError.ffmpegPreflightFailed("No Phase 1 HEVC encoder is available. Install FFmpeg with hevc_videotoolbox or libx265, then try again.")
+            guard let videoEncoder = preflightResult.capabilities.preferredVideoEncoder(for: plan.exportProfile) else {
+                throw RendererError.ffmpegPreflightFailed("No encoder is available for the selected export profile. Install FFmpeg with the required hardware or software encoder, then try again.")
             }
             let outputURL = try finalOutputURL(for: plan, requestedOutputURL: requestedOutputURL, outputRoot: outputRoot)
             try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -253,7 +258,10 @@ public final class Renderer: @unchecked Sendable {
             let answerNodes = plan.sequence.filter { $0.type == .answerClip }
             var inspections: [String: MediaInspectionResult] = [:]
             var answerWindows: [String: ValidatedAnswerWindow] = [:]
-            progress(.init(phase: "inspect", detail: "Inspecting source media and validating HDR readiness."))
+            let sourceValidationDetail = plan.exportProfile.dynamicRange == "sdr"
+                ? "Inspecting source media and validating SDR conversion readiness."
+                : "Inspecting source media and validating HDR readiness."
+            progress(.init(phase: "inspect", detail: sourceValidationDetail))
             for node in answerNodes {
                 try Task.checkCancellation()
                 guard let clipRef = node.clipRef else { continue }
@@ -315,7 +323,7 @@ public final class Renderer: @unchecked Sendable {
                 let expectedChunkDurationSeconds = currentChunk.durationSeconds
                 let expectedChunkFrameCount = currentChunk.frameCount
                 let expectedChunkAudioSampleCount = currentChunk.audioSampleCount
-                let encoderLabel = videoEncoder == .hevcVideoToolbox ? "hardware HEVC" : "software x265"
+                let encoderLabel = encoderLabel(for: videoEncoder)
                 let chunkDetail = "Encoding chunk \(chunkNumber) using \(encoderLabel) from \(preparedSegmentCount) prepared segments."
                 failureContext = .init(phase: "assemble", detail: chunkDetail)
                 progress(.init(phase: "assemble", detail: chunkDetail, completedUnits: chunkIndex))
@@ -368,7 +376,7 @@ public final class Renderer: @unchecked Sendable {
                 if shouldStartNewChunk(currentDuration: currentChunk.durationSeconds, nextGroupDuration: groupDuration) {
                     try flushCurrentChunk()
                 }
-                let encoderLabel = videoEncoder == .hevcVideoToolbox ? "hardware HEVC" : "software x265"
+                let encoderLabel = encoderLabel(for: videoEncoder)
                 let segmentDetail = "Encoding segment \(index + 1) of \(plan.sequence.count) using \(encoderLabel): \(node.nodeID)"
                 failureContext = .init(phase: "segments", detail: segmentDetail, nodeID: node.nodeID)
                 progress(.init(
@@ -503,7 +511,7 @@ public final class Renderer: @unchecked Sendable {
 
             try flushCurrentChunk()
             try Task.checkCancellation()
-            let finalAssemblyDetail = "Joining \(chunkURLs.count) HEVC chunks into the final movie file."
+            let finalAssemblyDetail = "Joining \(chunkURLs.count) encoded chunks into the final movie file."
             failureContext = .init(phase: "assemble", detail: finalAssemblyDetail)
             progress(.init(phase: "assemble", detail: finalAssemblyDetail, completedUnits: chunkURLs.count))
             try writeConcatFile(chunkURLs, to: workspace.concatFileURL)
@@ -591,6 +599,7 @@ public final class Renderer: @unchecked Sendable {
     }
 
     private func locatePhaseOneFFmpeg(
+        for profile: ExportProfile,
         progress: @escaping @Sendable (RenderJobState) -> Void
     ) throws -> FFmpegPreflightResult {
         let candidates = locator.candidates()
@@ -611,11 +620,11 @@ public final class Renderer: @unchecked Sendable {
 
             do {
                 let result = try preflight.run(using: candidate)
-                if result.capabilities.isSufficientForPhaseOne {
+                if result.capabilities.isSufficient(for: profile) {
                     return result
                 }
 
-                let missing = result.capabilities.missingPhaseOneCapabilities.joined(separator: ", ")
+                let missing = result.capabilities.missingCapabilities(for: profile).joined(separator: ", ")
                 attempts.append("\(candidate.sourceDescription): missing \(missing)")
             } catch {
                 attempts.append("\(candidate.sourceDescription): preflight failed (\(error.localizedDescription))")
@@ -624,7 +633,7 @@ public final class Renderer: @unchecked Sendable {
 
         let attemptSummary = attempts.isEmpty ? "No usable candidates were found." : attempts.joined(separator: "\n")
         throw RendererError.ffmpegPreflightFailed(
-            "Interview Studio found FFmpeg installations, but none provides the capabilities required for Phase 1 rendering (zscale, xfade, acrossfade, overlay, and hevc_videotoolbox or libx265).\n\nChecked:\n\(attemptSummary)\n\nInstall a compatible FFmpeg/FFprobe build, such as Homebrew ffmpeg-full, then try again."
+            "Interview Studio found FFmpeg installations, but none provides the capabilities required for the selected export profile.\n\nChecked:\n\(attemptSummary)\n\nInstall a compatible FFmpeg/FFprobe build, such as Homebrew ffmpeg-full, then try again."
         )
     }
 
@@ -784,6 +793,19 @@ public final class Renderer: @unchecked Sendable {
 
     private func shouldStartNewChunk(currentDuration: Double, nextGroupDuration: Double) -> Bool {
         chunkingPolicy.shouldStartNewChunk(currentDuration: currentDuration, nextGroupDuration: nextGroupDuration)
+    }
+
+    private func encoderLabel(for encoder: PhaseOneVideoEncoder) -> String {
+        switch encoder {
+        case .hevcVideoToolbox:
+            return "hardware HEVC"
+        case .libx265:
+            return "software x265"
+        case .h264VideoToolbox:
+            return "hardware H.264"
+        case .libx264:
+            return "software x264"
+        }
     }
 
     private func renderCardAssets(
@@ -1189,7 +1211,7 @@ public final class Renderer: @unchecked Sendable {
             "-map", mapVideo,
             "-map", "[audio_clock]"
         ])
-        args.append(contentsOf: videoEncodingArguments(for: videoEncoder))
+        args.append(contentsOf: videoEncodingArguments(for: videoEncoder, profile: profile, stage: .segment))
         args.append(contentsOf: [
             "-c:a", "pcm_s16le",
             "-ar", "48000",
@@ -1204,30 +1226,79 @@ public final class Renderer: @unchecked Sendable {
         return args
     }
 
-    private func videoEncodingArguments(for encoder: PhaseOneVideoEncoder) -> [String] {
+    private func videoEncodingArguments(
+        for encoder: PhaseOneVideoEncoder,
+        profile: ExportProfile,
+        stage: VideoEncodingStage
+    ) -> [String] {
+        let targetBitrateArguments: [String]
+        if stage == .deliveryChunk, let targetBitrate = profile.targetVideoBitrateBitsPerSecond {
+            targetBitrateArguments = ["-b:v", String(targetBitrate)]
+        } else {
+            targetBitrateArguments = []
+        }
+
+        if profile.codec == "h264_high" {
+            switch encoder {
+            case .h264VideoToolbox:
+                var arguments = [
+                    "-c:v", "h264_videotoolbox",
+                    "-allow_sw", "0",
+                    "-profile:v", "high",
+                    "-pix_fmt", "yuv420p",
+                    "-tag:v", "avc1"
+                ]
+                arguments.append(contentsOf: targetBitrateArguments.isEmpty ? ["-q:v", "70"] : targetBitrateArguments)
+                return arguments
+            case .libx264:
+                var arguments = [
+                    "-c:v", "libx264",
+                    "-preset", "faster",
+                    "-pix_fmt", "yuv420p",
+                    "-tag:v", "avc1"
+                ]
+                if targetBitrateArguments.isEmpty {
+                    arguments.append(contentsOf: ["-crf", "18"])
+                } else {
+                    arguments.append(contentsOf: targetBitrateArguments)
+                }
+                return arguments
+            case .hevcVideoToolbox, .libx265:
+                return []
+            }
+        }
+
         switch encoder {
         case .hevcVideoToolbox:
             // Hardware Main10 keeps the segment/chunk timeline compressed and
             // avoids both the multi-gigabyte ProRes scratch path and the
             // software x265 bottleneck. Disallow silent software fallback so
             // an unavailable hardware encoder fails quickly and diagnostically.
-            return [
+            var arguments = [
                 "-c:v", "hevc_videotoolbox",
                 "-allow_sw", "0",
                 "-profile:v", "main10",
                 "-pix_fmt", "p010le",
-                "-tag:v", "hvc1",
-                "-q:v", "70"
+                "-tag:v", "hvc1"
             ]
+            arguments.append(contentsOf: targetBitrateArguments.isEmpty ? ["-q:v", "70"] : targetBitrateArguments)
+            return arguments
         case .libx265:
-            return [
+            var arguments = [
                 "-c:v", "libx265",
                 "-preset", "faster",
-                "-crf", "18",
                 "-pix_fmt", "yuv420p10le",
                 "-tag:v", "hvc1",
                 "-x265-params", "repeat-headers=1:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc"
             ]
+            if targetBitrateArguments.isEmpty {
+                arguments.insert(contentsOf: ["-crf", "18"], at: 4)
+            } else {
+                arguments.append(contentsOf: targetBitrateArguments)
+            }
+            return arguments
+        case .h264VideoToolbox, .libx264:
+            return []
         }
     }
 
@@ -1248,7 +1319,7 @@ public final class Renderer: @unchecked Sendable {
             "-safe", "0",
             "-i", concatFileURL.path
         ]
-        args.append(contentsOf: videoEncodingArguments(for: videoEncoder))
+        args.append(contentsOf: videoEncodingArguments(for: videoEncoder, profile: profile, stage: .deliveryChunk))
         args.append(contentsOf: [
             "-c:a", "pcm_s16le",
             "-ar", "48000",
@@ -1274,7 +1345,8 @@ public final class Renderer: @unchecked Sendable {
         expectedAudioSampleCount: Int,
         profile: ExportProfile
     ) -> [String] {
-        [
+        let videoTag = profile.codec == "h264_high" ? "avc1" : "hvc1"
+        return [
             "-hide_banner",
             "-loglevel", "error",
             "-nostdin",
@@ -1285,7 +1357,7 @@ public final class Renderer: @unchecked Sendable {
             "-map", "0:v:0",
             "-map", "0:a:0",
             "-c:v", "copy",
-            "-tag:v", "hvc1",
+            "-tag:v", videoTag,
             "-c:a", "aac",
             "-b:a", "192k",
             "-ar", "48000",
@@ -1330,6 +1402,20 @@ public final class Renderer: @unchecked Sendable {
     }
 
     private func colorNormalizeFilter(for colorInfo: ColorInfo, profile: ExportProfile) -> String {
+        if profile.dynamicRange == "sdr" {
+            switch colorInfo.transferFlavor {
+            case .hlg:
+                return "zscale=transferin=arib-std-b67:primariesin=bt2020:matrixin=bt2020nc:transfer=linear:npl=1400,format=gbrpf32le,zscale=primaries=bt709,tonemap=mobius:desat=2,zscale=transfer=bt709:matrix=bt709:range=tv"
+            case .pq:
+                return "zscale=transferin=smpte2084:primariesin=bt2020:matrixin=bt2020nc:transfer=linear,format=gbrpf32le,tonemap=mobius:desat=2,zscale=transfer=bt709:primaries=bt709:matrix=bt709:range=tv"
+            case .sdr:
+                let transferIn = (colorInfo.transferFunction ?? "").lowercased().contains("iec61966") ? "iec61966-2-1" : "bt709"
+                let primariesIn = colorInfo.isDisplayP3Like ? "smpte432" : "bt709"
+                let declaredInput = "setparams=colorspace=bt709:color_primaries=\(primariesIn):color_trc=\(transferIn):range=tv"
+                return "\(declaredInput),zscale=transferin=\(transferIn):primariesin=\(primariesIn):matrixin=bt709:transfer=bt709:primaries=bt709:matrix=bt709:range=tv"
+            }
+        }
+
         switch colorInfo.transferFlavor {
         case .hlg:
             return "zscale=transferin=arib-std-b67:primariesin=bt2020:matrixin=bt2020nc:transfer=\(profile.colorTransfer):primaries=\(profile.colorPrimaries):matrix=\(profile.colorMatrix)"
@@ -1497,7 +1583,8 @@ public final class Renderer: @unchecked Sendable {
         let root = outputRoot ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Movies/Yearly Interview Studio/\(plan.project.projectName)", isDirectory: true)
         let sanitizedBase = sanitizeFilename(plan.project.projectName)
-        let defaultURL = root.appendingPathComponent("\(sanitizedBase).\(plan.exportProfile.containerExtension)")
+        let suffix = plan.exportProfile.filenameSuffix.isEmpty ? "" : "-\(plan.exportProfile.filenameSuffix)"
+        let defaultURL = root.appendingPathComponent("\(sanitizedBase)\(suffix).\(plan.exportProfile.containerExtension)")
         if !FileManager.default.fileExists(atPath: defaultURL.path) {
             return defaultURL
         }

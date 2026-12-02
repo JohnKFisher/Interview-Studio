@@ -11,23 +11,23 @@ Overall status:
 What works now:
 - Typed parsing of `final_manifest.json`, including flexible numeric/string decoding and project-contained path resolution for `output_file` plus a constrained `output_path` fallback.
 - Usable-row filtering for `export_status` and `status`, single-person validation, question grouping, question ordering, and age ordering.
-- Sidecar project persistence in `yearly_interview_studio_project.json` for titles, question order, edited display text, render settings, title-case preference, and Plex companion metadata.
+- Sidecar project persistence in `yearly_interview_studio_project.json` for titles, question order, edited display text, render settings including the selected export profile, title-case preference, and Plex companion metadata.
 - Serializable render plans with opening cards, question cards, answer clips, closing cards, explicit boundary transitions, issue objects, confidence labels, and summary counts.
-- FFmpeg preflight, source inspection, HDR safety checks, native card/overlay image generation, staged rendering, final HDR movie export, and Plex-friendly MP4 companion packaging.
+- FFmpeg preflight, source inspection, HDR/SDR safety checks, native card/overlay image generation, staged rendering, three named delivery profiles, and Plex-friendly MP4 companion packaging for HDR profiles.
 - Persistent age overlays, optional persistent question overlays, answer-to-answer soft crossfades with handle-aware fallback planning, and gentle loudness matching controls.
 - Main-window live previews for opening cards, question cards, and a real-frame answer overlay sample using the current project data, now loaded progressively with placeholders/stale-frame reuse instead of blocking the whole rebuild.
 - Dedicated Sequence and Issues windows reachable from both the main UI and the Window menu, with issue cards now surfacing question text, age context, and stable question keys.
 - Safer transition audio planning that prefers quiet seams or conservative fallback instead of leaking stray handle speech.
-- Verified smoke export and prior owner testing against actual project media using the locked Phase 1 contract: `3840x2160`, `60 fps`, `HEVC`, `yuv420p10le`, `BT.2020`, `bt2020nc`, `HLG`; the renderer now uses a deterministic output-frame/audio-sample clock and rejects gross stream-duration drift.
+- Verified structural profile contracts and the existing HDR smoke path; the renderer now uses a deterministic output-frame/audio-sample clock and rejects gross stream-duration drift. Actual profile-specific renders against owner media and playback/perceptual review remain open.
 - Build script that stages a testable macOS `.app` under a temporary `YearlyInterviewStudio-package-*` directory outside the checkout, bundles a complete `ffmpeg`/`ffprobe` pair when found on the host, records provenance, and includes a real app icon.
 - Runtime FFmpeg discovery checks each executable candidate for the required Phase 1 filters/codecs and presents an actionable warning if no installed pair is capable.
-- Phase 2 can import Finder recordings, review answer markers, optionally store on-device transcripts, create/refine/assign recording-first answer candidates, publish native answer clips, and write a package-backed manifest. Those paths still need real-media round-trip verification and workflow hardening.
+- Phase 2 can import Finder recordings, review answer markers, optionally store on-device transcripts, create and provisionally assign recording-first answer candidates before question-ordered refinement, publish native answer clips, and write a package-backed manifest. Those paths still need real-media round-trip verification and workflow hardening.
 
 What is partial:
 - The app UI now has a better review loop, but it is still a compact Phase 1 interface rather than a polished studio-grade workflow.
 - The renderer is deterministic and fail-closed on stream timing, but still slow on card generation because SDR-to-HLG 4K conversion is expensive in software.
 - Plex metadata defaults are intentionally focused and simple rather than a full metadata editor.
-- The legacy lane still represents the back half of the original workflow, while new age entries use a recording-first Capture → Refine → Assign → Finish flow.
+- The legacy lane still represents the back half of the original workflow, while recording-first entries use Capture → Assign → Refine → Finish. Existing recording-first projects migrate pending automatic boundaries on open; legacy question-first projects remain unchanged.
 - Phase 2 publication uses async AVFoundation loading, owned staging, atomic promotion, candidate multipart composition, and post-export readability/profile checks, but owner playback and broader metadata verification remain open.
 
 What is not implemented yet:
@@ -43,7 +43,7 @@ Known limitations and trust warnings:
 - Phase 1 supports one person per project only.
 - Phase 1 requires a prepared project folder with `final_manifest.json` and referenced media already in place.
 - HDR export depends on an FFmpeg/FFprobe pair with the required filters/codecs available; the app now searches multiple installed candidates instead of trusting the first pair it finds.
-- Existing projects now default to Plex companion export on, which means export will block until the required Plex fields are filled or the feature is turned off for that project.
+- Existing projects now default to the compact 4K/60 delivery profile. HDR profiles can generate the optional Plex companion; the 720p/30 sharing profile intentionally skips it.
 - The current UI is intentionally conservative and keeps the new workflow in native SwiftUI/AppKit controls.
 - Renderer smoke tests are opt-in in XCTest because they depend on local FFmpeg and graphical template rendering support. Actual project media has also been used for prior testing and has worked so far; rerunning the birthday projects after toolchain changes remains the owner check.
 
@@ -55,7 +55,7 @@ Setup/runtime requirements:
 Important operational risks:
 - Large 4K60 HLG exports can take meaningful time on CPU-heavy systems.
 - If HDR-safe normalization cannot be proven for inputs, export is blocked rather than silently falling back to SDR.
-- The new Plex companion path depends on remux-compatible final audio/video streams and standard MP4 tag behavior; smoke verification covers the current implementation, but broader real-library validation is still prudent.
+- The Plex companion path depends on remux-compatible final audio/video streams and standard MP4 tag behavior; smoke verification covers the current implementation, but broader real-library validation is still prudent. The new sharing path also needs owner playback and color/perceptual review against representative HDR and SDR sources.
 
 Recommended next priorities:
 - Finish the Phase 2 real-media round trip and remaining source-media workflow checks; see [PHASE_2_PLAN.md](PHASE_2_PLAN.md).

@@ -4,6 +4,8 @@ Status: current-checkout behavior map, not a replacement design.
 
 This document describes how an editor currently picks a spoken answer from an imported interview recording, refines its boundaries, associates it with a question, reviews it, completes it, and moves to the next question. It is intended as the baseline for designing a replacement flow.
 
+Scope note: this remains the legacy question-first baseline. Recording-first sessions use the separate Capture → Assign → Refine → Finish workflow; existing recording-first projects are migrated in place when opened. Legacy question-first sessions are unchanged.
+
 ## 1. Starting context
 
 The editor opens a saved Interview Studio project and selects an interview year in the Project sidebar. The year must be open to edit. A year that has already been locked must first be unlocked.

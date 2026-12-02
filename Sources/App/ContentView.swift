@@ -74,7 +74,10 @@ struct ContentView: View {
     }
 
     private func assemblyControls(projectDocument: ProjectDocument) -> some View {
-        GroupBox("Assembly Controls") {
+        let selectedProfile = ExportProfileID(rawValue: projectDocument.renderSettings.selectedExportProfileID)
+        let supportsPlexCompanion = selectedProfile?.supportsPlexCompanion ?? true
+
+        return GroupBox("Assembly Controls") {
             VStack(alignment: .leading, spacing: 12) {
                 TextField(
                     "Opening Title",
@@ -90,6 +93,24 @@ struct ContentView: View {
                         set: { appState.updateClosingTitle($0) }
                     )
                 )
+
+                Picker(
+                    "Export Profile",
+                    selection: Binding(
+                        get: { projectDocument.renderSettings.selectedExportProfileID },
+                        set: { appState.setExportProfile($0) }
+                    )
+                ) {
+                    ForEach(ExportProfileID.allCases) { profile in
+                        Text(profile.displayName).tag(profile.rawValue)
+                    }
+                }
+                Text(
+                    ExportProfileID(rawValue: projectDocument.renderSettings.selectedExportProfileID)?.detail
+                        ?? "This project selects an unsupported export profile and cannot render until it is changed."
+                )
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
 
                 HStack(spacing: 16) {
                     Picker(
@@ -149,6 +170,7 @@ struct ContentView: View {
                             set: { appState.setPlexCompanionEnabled($0) }
                         )
                     )
+                    .disabled(!supportsPlexCompanion)
                 }
 
                 Stepper(
@@ -164,9 +186,16 @@ struct ContentView: View {
     }
 
     private func plexMetadataSection(projectDocument: ProjectDocument) -> some View {
-        GroupBox("Plex Metadata") {
+        let selectedProfile = ExportProfileID(rawValue: projectDocument.renderSettings.selectedExportProfileID)
+        let supportsPlexCompanion = selectedProfile?.supportsPlexCompanion ?? true
+
+        return GroupBox("Plex Metadata") {
             VStack(alignment: .leading, spacing: 12) {
-                Text("The export still produces the HDR MOV master first. When enabled, it also packages a TV-style Plex MP4 companion with chapters.")
+                Text(
+                    supportsPlexCompanion
+                        ? "The selected export produces the master first. When enabled, it also packages a TV-style Plex MP4 companion with chapters."
+                        : "The sharing profile produces an SDR 720p MP4 and does not generate a separate Plex companion."
+                )
                     .font(.callout)
                     .foregroundStyle(.secondary)
 
@@ -216,7 +245,7 @@ struct ContentView: View {
                 )
                 .lineLimit(3 ... 5)
             }
-            .disabled(!projectDocument.plexMetadata.isEnabled)
+            .disabled(!supportsPlexCompanion || !projectDocument.plexMetadata.isEnabled)
         }
     }
 

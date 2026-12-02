@@ -13,8 +13,8 @@ Implemented in the current prototype:
 - Finder recording import into app-owned project packages with checksums and media inspection.
 - Native source playback, waveform review, answer markers, optional on-device transcription, and session persistence.
 - Single-part native answer publication with safe output names, no-overwrite behavior, output media reinspection, and a generated manifest.
-- A recording-first, per-age workspace with Capture, Refine, Assign, and Finish stages; legacy question-first sessions remain supported.
-- Multiple recordings per age with permanent recording/clip labels, nondestructive internal cuts, safe-buffer-aware preview/export, one-to-one candidate/question assignment, and lock-with-warnings readiness.
+- A recording-first, per-age workspace with Capture, Assign, Refine, and Finish stages; legacy question-first sessions remain supported.
+- Multiple recordings per age with permanent recording/clip labels, provisional one-to-one candidate/question assignment before refinement, question-ordered refinement, nondestructive internal cuts, safe-buffer-aware preview/export, and lock-with-warnings readiness.
 - Transactional recording staging with checksums, package-local recovery journaling, atomic promotion, and inventory updates.
 - Reversible age correction and optional metadata-only age archiving; archived entries are excluded from future renders without deleting source media.
 

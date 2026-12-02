@@ -2,7 +2,7 @@
 
 **Status:** Product-design decisions complete enough for Codex `/grill-me` and implementation planning  
 **Audience:** Codex / implementation agent  
-**Primary goal:** Replace the current question-first editing workflow for **new interview years** with a recording-first workflow optimized for long interview recordings containing many questions and answers, while preserving the existing legacy workflow for old years.
+**Primary goal:** Use a recording-first workflow for interview years backed by long recordings, while preserving the existing legacy question-first workflow for legacy sessions. Existing recording-first projects are migrated in place when opened.
 
 ---
 
@@ -12,20 +12,20 @@ Interview Studio currently works well for the historical capture pattern where t
 
 Going forward, however, new interviews may be recorded as **long source recordings containing many consecutive questions and answers**. The new workflow must therefore be recording-first rather than question-first.
 
-The core new workflow is:
+The recording-first workflow is:
 
-> **Capture → Refine → Assign → Finish**
+> **Capture → Assign → Refine → Finish**
 
 The user should be able to:
 
 1. Create a new interview year.
 2. Add one or more long source recordings.
 3. Work through a recording in real time and repeatedly press **I** and **O** to carve it into rough candidate answer clips without interrupting playback.
-4. Refine those candidate clips in a separate pass.
-5. Make limited internal cuts to remove pauses or unwanted material without turning Interview Studio into a general-purpose movie editor.
-6. Approve clips.
-7. Drag approved clips onto the appropriate canonical questions.
-8. Compare/replace an already-assigned answer if another recording contains a better answer to the same question.
+4. Assign any active candidate provisionally to the appropriate canonical question, using before/after context around the raw In/Out marks to resolve similar answers.
+5. Refine only assigned candidates in canonical question order.
+6. Make limited internal cuts to remove pauses or unwanted material without turning Interview Studio into a general-purpose movie editor.
+7. Approve clips; approval clears the question's pending-refinement state.
+8. Compare/replace an already-assigned answer if another recording contains a better answer to the same question; the displaced candidate remains available and is not discarded.
 9. Finish/lock the year and feed it into the existing movie-generation path.
 10. Preserve all source and editing state conservatively, with data loss treated as a critical failure.
 
@@ -120,7 +120,8 @@ Exact labels may be refined, but the intended meaning is:
 
 - new years default to the new workflow;
 - legacy years remain in the legacy workflow;
-- no migration of old years is required in this redesign;
+- existing recording-first years migrate their old automatic-only boundaries on open;
+- legacy question-first years require no migration;
 - a new-workflow year should not be edited through the legacy editor.
 
 The user may never need the legacy editor for new work, but it must not be removed because old years still depend on it.
@@ -156,13 +157,13 @@ The new experience should be a **persistent workspace with navigable stages**, n
 Primary destinations:
 
 - **Capture**
-- **Refine**
 - **Assign**
+- **Refine**
 - **Finish**
 
 The natural path is:
 
-> Capture → Refine → Assign → Finish
+> Capture → Assign → Refine → Finish
 
 But the user must be free to:
 
@@ -189,10 +190,10 @@ The user is comfortable processing them one at a time.
 
 Recommended default rhythm:
 
-> Recording 1: Capture → Refine  
-> Recording 2: Capture → Refine  
-> Recording 3: Capture → Refine  
-> Assign whenever useful
+> Recording 1: Capture
+> Recording 2: Capture
+> Recording 3: Capture
+> Assign whenever useful, then Refine assigned answers in question order
 
 Assignment is always available; it is not forced to wait until every source recording has been processed.
 
@@ -499,36 +500,35 @@ Rules:
 
 Refine is a separate, deliberate cleanup pass.
 
-The user should **not** have to refine during Capture.
+The user should **not** have to refine during Capture or Assign.
 
 Default source-level rhythm:
 
-> Capture source → Refine source
+> Capture source → Assign question → Refine assigned answer
 
-But the user may leave, assign, process another source, and come back later.
+But the user may leave, process another source, and come back later. Assignment is provisional until approval.
 
 ---
 
 # 16. Refine Queue Behavior
 
 ## 16.1 Default
-Refine candidates for the selected source.
+Refine assigned candidates across the recording-first project.
 
 ## 16.2 Secondary convenience
-Provide **Refine All Unreviewed** across the year.
+Provide **Refine Assigned** across the year.
 
 This should:
 
-- walk unresolved candidates in source order;
-- use capture/source-time order within each source;
-- automatically continue from one source to the next;
-- make current source identity prominent during the transition.
+- walk assigned candidates in canonical question production order;
+- use source/capture order only as a tie-breaker;
+- keep the current question and assignment visible during the transition.
 
 Do not create a complex queue-management UI.
 
 ## 16.3 First-pass order
 
-Walk candidates in capture order.
+Walk assigned candidates in final canonical question order.
 
 ## 16.4 Actions per candidate
 
@@ -795,6 +795,8 @@ Approval is explicit.
 
 A candidate created during Capture is not automatically “good.”
 
+A candidate may be assigned before approval. The question then shows **Assigned — Refine Pending** and remains a lock/export blocker until the candidate is approved.
+
 During Refine it becomes one of:
 
 - unresolved / not yet reviewed;
@@ -829,7 +831,7 @@ The answer stays attached to the question while Needs Review.
 Use **Approve Changes** to restore reviewed status.
 
 ### Unassigned approved clip edits
-It remains unassigned but should no longer appear in the normal ready-to-assign pool until approved again.
+It remains unassigned and stays visible in the active candidate pool, but it should be marked pending until approved again.
 
 ---
 
@@ -837,9 +839,9 @@ It remains unassigned but should no longer appear in the normal ready-to-assign 
 
 Assignment answers:
 
-> **Which canonical question does this approved clip belong to?**
+> **Which canonical question does this captured clip belong to?**
 
-Only **approved, unassigned** clips belong in the normal assignment pool.
+All active captured clips belong in the assignment pool. Assignment is provisional until refinement and approval; the default two-second before/after context is available for comparison but is not final publication state.
 
 ---
 
@@ -847,7 +849,7 @@ Only **approved, unassigned** clips belong in the normal assignment pool.
 
 Recommended two-pane workspace.
 
-## Left / center — Approved unassigned clips
+## Left / center — Active captured clips
 
 Cards show:
 
@@ -888,7 +890,7 @@ Answered questions remain valid drop targets.
 # 27. Assignment Interaction
 
 ## 27.1 Primary method
-Drag an approved clip onto a question.
+Drag any active captured clip onto a question.
 
 ## 27.2 Secondary method
 Provide a simple non-drag action such as:
@@ -900,7 +902,7 @@ This is useful because the tool may not be used for months and drag behavior sho
 ## 27.3 Assign to unanswered question
 Assign immediately.
 
-The clip leaves the unassigned pool.
+The question shows the candidate as assigned, and the candidate is no longer available for another question.
 
 ## 27.4 After assignment
 The question becomes the clip’s permanent home in the UI.
@@ -951,8 +953,7 @@ If one needs editing, leave comparison and refine it.
 If replacing:
 
 - new candidate becomes assigned;
-- previous answer becomes approved + unassigned;
-- previous answer returns to the unassigned pool;
+- previous candidate becomes unassigned and returns to the candidate pool;
 - no destructive deletion.
 
 ---
@@ -964,7 +965,7 @@ Provide a deliberate **Unassign Answer** action.
 Unassigning:
 
 - removes answer from the question;
-- returns the intact clip to approved/unassigned;
+- returns the intact clip to the candidate pool;
 - preserves all refinement/internal-cut work;
 - leaves question unanswered.
 
@@ -978,12 +979,12 @@ Do **not** create an explicit Unused state.
 
 There was no concrete workflow need for it.
 
-Approved clips are simply:
+Active clips are simply:
 
 - assigned;
 - unassigned.
 
-If an approved clip never gets assigned, that is sufficient information.
+Approval is a separate readiness state. If a captured clip never gets assigned, that is sufficient information.
 
 Do not force the user to formally classify why.
 
@@ -1133,6 +1134,7 @@ Show:
 
 - number of questions with assigned answers;
 - unanswered question count;
+- assigned answers still pending refinement;
 - approved unassigned clip count;
 - skipped/unreviewed candidate count;
 - sources still Not Started/In Progress;
@@ -1154,6 +1156,7 @@ Primary action:
 Examples:
 
 - an assigned answer has Needs Review edits;
+- an assigned answer has not yet been refined and approved;
 - a Capture source contains an unmatched provisional I with no O;
 - required media is missing;
 - required consolidation failed/incomplete;
@@ -1183,7 +1186,7 @@ Locking means:
 
 Locking must **not** delete, collapse, or purge:
 
-- approved unassigned clips;
+- active unassigned candidates, including approved clips;
 - skipped candidates;
 - discarded recovery metadata;
 - source progress;
@@ -1737,7 +1740,7 @@ These should not delay the core redesign.
 
 ## Intended secondary features
 - clip-level background transcription;
-- Refine All Unreviewed;
+- Refine Assigned;
 - Recently Discarded;
 - strong Undo/Redo;
 - full workspace restoration;
@@ -1807,9 +1810,9 @@ Avoid:
    - O
    - etc.
 5. Finish Recording.
-6. Refine Clips.
-7. Approve each usable clip.
-8. Assign approved clips to questions.
+6. Assign captured clips to questions, using context to resolve duplicates.
+7. Refine assigned clips in question order.
+8. Approve each usable clip.
 9. Finish screen shows readiness.
 10. Lock Year.
 11. Final movie path uses the answers.
@@ -1847,9 +1850,9 @@ No Undo required.
 
 1. Press I.
 2. Press O.
-3. Choose Refine Clips.
-4. Candidate commits automatically.
-5. Enter Refine.
+3. Choose Assign Answers.
+4. Candidate commits automatically and remains available for assignment.
+5. Assign it, then enter Refine when ready.
 
 ## Example F — leaving with unmatched I
 
@@ -1860,7 +1863,7 @@ No Undo required.
 
 ## Example G — internal pause removal
 
-1. Candidate approved for rough outer range.
+1. Candidate assigned for rough outer range.
 2. Select unwanted pause inside answer.
 3. Remove Selection.
 4. Preview Answer skips removed range.
@@ -1876,7 +1879,7 @@ No Undo required.
 5. Compare Current vs New.
 6. Choose Replace.
 7. Clip 17 becomes assigned.
-8. Old Clip 4 returns to approved/unassigned.
+8. Old Clip 4 returns to the candidate pool without being discarded.
 
 ## Example I — source becomes unused
 
@@ -2004,24 +2007,24 @@ Suggested order:
 - keyboard shortcuts;
 - persistence/resume.
 
-## Phase 3 — Refine
-- source-specific queue;
-- Refine All;
-- outer boundary editing;
-- preview modes;
-- internal cuts;
-- crossfades;
-- approval/skip/discard;
-- Needs Review.
-
-## Phase 4 — Assign
-- unassigned pool;
+## Phase 3 — Assign
+- active candidate pool;
 - question list;
 - drag/drop;
 - Assign to Question fallback;
 - compare/replace;
 - unassign;
 - edit assigned answer.
+
+## Phase 4 — Refine
+- assigned-question queue in canonical production order;
+- Refine Assigned;
+- outer boundary editing;
+- preview modes;
+- internal cuts;
+- crossfades;
+- approval/skip/discard;
+- Needs Review.
 
 ## Phase 5 — Finish/Lock
 - readiness summary;
@@ -2061,8 +2064,8 @@ A build should not be considered functionally complete until the following are t
 - playback is not interrupted by candidate creation.
 
 ## Refine
-- source-specific queue works;
-- Refine All works;
+- assigned-question queue works in canonical production order;
+- Refine Assigned works;
 - surrounding context is available;
 - outer boundaries can be adjusted;
 - safe buffers remain secondary;
@@ -2077,14 +2080,14 @@ A build should not be considered functionally complete until the following are t
 - edits invalidate prior approval.
 
 ## Assign
-- only approved/unassigned clips appear normally;
+- active captured clips appear with assignment and refinement status;
 - drag/drop assignment works;
 - non-drag assignment fallback works;
 - questions show answered/unanswered;
 - assigned clip leaves pool;
 - question becomes home for assigned answer;
 - duplicate assignment invokes compare;
-- replace returns prior answer to pool;
+- replace returns the prior candidate to the pool without discarding it;
 - unassign returns answer to pool.
 
 ## Persistence

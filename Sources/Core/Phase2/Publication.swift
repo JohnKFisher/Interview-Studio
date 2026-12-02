@@ -133,14 +133,12 @@ public struct NativeAnswerPublisher: Sendable {
     /// composition; adjacent pieces receive a short audio/video crossfade so
     /// an internal cut does not create a hard discontinuity.
     public func generate(candidate: AnswerCandidate, sourceURL: URL, outputURL: URL) async throws -> NativeMediaInspection {
+        guard candidate.reviewState == .approved, candidate.refinedBoundaries != nil else {
+            throw NativePublishingError.exportFailed("The answer must be refined and approved before publication.")
+        }
         guard !FileManager.default.fileExists(atPath: outputURL.path) else {
             throw NativePublishingError.outputAlreadyExists(outputURL)
         }
-        let timeline = RecordingFirstWorkflow.publicationTimeline(for: candidate)
-        guard !timeline.placements.isEmpty else {
-            throw NativePublishingError.exportFailed("The answer has no usable retained segments.")
-        }
-
         let asset = AVURLAsset(url: sourceURL)
         guard let sourceVideo = try await asset.loadTracks(withMediaType: .video).first,
               let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first else {
@@ -149,6 +147,14 @@ public struct NativeAnswerPublisher: Sendable {
         let sourceDuration = try await asset.load(.duration)
         guard sourceDuration.isNumeric, sourceDuration > .zero else {
             throw NativePublishingError.sourceMissing(sourceURL.path)
+        }
+        let sourceDurationUS = Int64((sourceDuration.seconds * 1_000_000).rounded())
+        guard RecordingFirstWorkflow.refinedBoundariesAreValid(for: candidate, sourceDurationUS: sourceDurationUS) else {
+            throw NativePublishingError.exportFailed("The answer has invalid refined boundaries for its source recording.")
+        }
+        let timeline = RecordingFirstWorkflow.publicationTimeline(for: candidate)
+        guard !timeline.placements.isEmpty else {
+            throw NativePublishingError.exportFailed("The answer has no usable retained segments.")
         }
         let naturalSize = try await sourceVideo.load(.naturalSize)
 
@@ -671,11 +677,14 @@ public struct ManifestPublicationBuilder: Sendable {
                           let candidate = session.candidates.first(where: { $0.id == candidateID }) else {
                         throw NativePublishingError.manifestBlocked("Question \(question.questionKey) for \(displayAgeLabel) has no assigned answer candidate.")
                     }
-                    guard candidate.reviewState == .approved else {
-                        throw NativePublishingError.manifestBlocked("\(candidate.label) must be approved before publication.")
-                    }
                     guard let candidateRecording = session.recordings.first(where: { $0.id == candidate.sourceRecordingID }) else {
                         throw NativePublishingError.sourceMissing(candidate.sourceRecordingID.uuidString)
+                    }
+                    guard RecordingFirstWorkflow.refinedBoundariesAreValid(
+                        for: candidate,
+                        sourceDurationUS: candidateRecording.mediaSignature.durationMicroseconds
+                    ) else {
+                        throw NativePublishingError.manifestBlocked("\(candidate.label) has invalid or incomplete refined boundaries.")
                     }
                     recording = candidateRecording
                     boundaries = candidate.refinedBoundaries
