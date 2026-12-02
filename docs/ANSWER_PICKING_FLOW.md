@@ -34,7 +34,7 @@ This means selecting a different question can also change which recording is sho
 
 When the question or recording changes, the player preview is stopped, the current source time is reset to zero, and the waveform/media analysis is loaded or retrieved from cache for the new recording. A new `AVPlayer` is created when the resolved URL or analysis context changes.
 
-Relevant implementation: [`DocumentWorkspace.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/App/DocumentWorkspace.swift:74), [`DocumentWorkspace.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/App/DocumentWorkspace.swift:107), and [`DocumentWorkspace.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/App/DocumentWorkspace.swift:1270).
+Relevant implementation: [`DocumentWorkspace.swift`](../Sources/App/DocumentWorkspace.swift#L74), [`DocumentWorkspace.swift`](../Sources/App/DocumentWorkspace.swift#L107), and [`DocumentWorkspace.swift`](../Sources/App/DocumentWorkspace.swift#L1270).
 
 ## 3. Finding a candidate answer
 
@@ -76,7 +76,7 @@ Every marker action:
 
 The answer cannot be refined until it has both a start and an end, and the end must be later than the start.
 
-Relevant implementation: [`DocumentWorkspace.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/App/DocumentWorkspace.swift:901) and [`InterviewStudioModels.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/Core/Phase2/InterviewStudioModels.swift:251).
+Relevant implementation: [`DocumentWorkspace.swift`](../Sources/App/DocumentWorkspace.swift#L901) and [`InterviewStudioModels.swift`](../Sources/Core/Phase2/InterviewStudioModels.swift#L251).
 
 ## 5. Automatic boundary refinement
 
@@ -127,7 +127,7 @@ The interviewer-resumes point does not directly replace the visible answer end. 
 
 The result stores visible and safe boundaries, confidence, diagnostic reasons, algorithm identifier/version, and a `manualOverride` flag. Automatic results currently set `manualOverride` to false.
 
-Relevant implementation: [`AnswerBoundaryRefinement.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/Core/Phase2/AnswerBoundaryRefinement.swift:42) and [`MediaAnalysis.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/App/MediaAnalysis.swift:153).
+Relevant implementation: [`AnswerBoundaryRefinement.swift`](../Sources/Core/Phase2/AnswerBoundaryRefinement.swift#L42) and [`MediaAnalysis.swift`](../Sources/App/MediaAnalysis.swift#L153).
 
 ## 6. Seeing the result in the editor
 
@@ -209,7 +209,7 @@ When all required work is ready, `Lock Year` validates and generates answer clip
 
 Publication uses refined boundaries when available. If refinement is absent, the native publisher can fall back to raw start/end markers with a lower-confidence raw-marker boundary object. The actual source range used for native answer generation is the safe leading-to-safe trailing range, while manifest metadata records the visible answer boundaries and the raw marker values.
 
-Relevant implementation: [`Publication.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/Core/Phase2/Publication.swift:56) and [`DocumentWorkspace.swift`](/Users/jkfisher/Documents/Coding/Projects/Interview%20Studio/Sources/App/DocumentWorkspace.swift:844).
+Relevant implementation: [`Publication.swift`](../Sources/Core/Phase2/Publication.swift#L56) and [`DocumentWorkspace.swift`](../Sources/App/DocumentWorkspace.swift#L844).
 
 ## 11. Current behavior seams to resolve in a replacement design
 
