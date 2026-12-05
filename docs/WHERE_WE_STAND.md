@@ -1,7 +1,7 @@
 # Interview Studio
 
 Current version/build:
-- `0.5.1 (90)` from the authoritative root `VERSION` and `BUILD_NUMBER` files. Build 90 is the Stage 6F.4 Public candidate; existing build 89 remains available until owner acceptance.
+- `0.5.1 (90)` from the authoritative root `VERSION` and `BUILD_NUMBER` files. Stage 6F.4 Public build 90 is published as `Yearly Interview Studio.app` and passed Cernan publication verification. Owner runtime acceptance and Jemison cross-Mac confirmation remain pending; build 89 is preserved for rollback until acceptance.
 
 Overall status:
 - Phase 1 Assembly Studio is complete for its defined assembly-from-manifest scope as a working internal macOS app plus a shared core library and CLI.
@@ -24,6 +24,7 @@ What works now:
 - Runtime FFmpeg discovery checks each executable candidate for the required Phase 1 filters/codecs and presents an actionable warning if no installed pair is capable.
 - Phase 2 can import Finder recordings, review answer markers, optionally store on-device transcripts, create and provisionally assign recording-first answer candidates before question-ordered refinement, publish native answer clips, and write a package-backed manifest. Those paths still need real-media round-trip verification and workflow hardening.
 - The Stage 6F.4 Public build preserves Phase 1 and Phase 2 functionality and Apple Silicon-only support. It uses the centralized signing, notarization, verification, retention, and publication services. Public builds do not bundle FFmpeg or FFprobe; a compatible installed pair is required.
+- Build 90's full qualification evidence, CI baseline discrepancy, signing/notarization requests, and publication state are recorded in [BUILD_0.5.1_90_QUALIFICATION.md](BUILD_0.5.1_90_QUALIFICATION.md).
 
 What is partial:
 - The app UI now has a better review loop, but it is still a compact Phase 1 interface rather than a polished studio-grade workflow.
@@ -66,7 +67,7 @@ Recommended next priorities:
 - Add a broader metadata regression suite that checks more Plex-facing tags and chapter names across multiple sample exports.
 
 Most recent durable known-good anchor:
-- Stage 6F.4 source tests on 2026-12-05: release SwiftPM suite passed 80 tests with one intentional renderer-smoke skip; the opt-in synthetic Phase 1 renderer smoke and synthetic Phase 2 recording-first publication/`ffprobe` check both passed. See [macOS Public build and delivery](MACOS_PUBLIC_DISTRIBUTION.md) for the current distribution contract.
+- Stage 6F.4 build 90: release SwiftPM suite passed 80 tests with one intentional renderer-smoke skip; the opt-in synthetic Phase 1 renderer smoke and synthetic Phase 2 recording-first publication/`ffprobe` check both passed. The signed, stapled app passed centralized Public verification and Cernan Homegrown publication. The corresponding GitHub Actions run remains red on two test expectations also observed before this migration; see [BUILD_0.5.1_90_QUALIFICATION.md](BUILD_0.5.1_90_QUALIFICATION.md). See [macOS Public build and delivery](MACOS_PUBLIC_DISTRIBUTION.md) for the current distribution contract.
 
 Current verification boundary:
-- The automated media checks generated synthetic clips in temporary directories; they did not modify actual interview projects or recordings. Signed Public app qualification and owner runtime acceptance remain separate gates. Confirm FFmpeg/FFprobe availability and run a disposable-project smoke test on Jemison before accepting the replacement.
+- The automated media checks generated synthetic clips in temporary directories; they did not modify actual interview projects or recordings. Artifact verification and Cernan publication passed. Owner runtime acceptance remains outstanding: confirm FFmpeg/FFprobe availability and run a disposable-project smoke test on both Cernan and Jemison before accepting the replacement.

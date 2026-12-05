@@ -16,7 +16,7 @@ The current app has two distinct lanes: a protected Phase 1 assembly lane for pr
 
 Right now this should be read as an in-progress app repo, not a finished product.
 
-GitHub Releases now provide a signed and notarized developer-preview path, while the repo remains source-first until the Phase 2 and self-contained FFmpeg distribution gates are closed.
+GitHub Releases retain a tag-triggered ad hoc-signed developer-preview path, separate from the Public distribution artifact. The repository remains source-first until the Phase 2 and self-contained FFmpeg distribution gates are closed.
 
 ## What It Does
 

@@ -1,5 +1,8 @@
 # Decisions
 
+## 2026-12-05 - Keep FFmpeg external in the Public app
+The Public build does not bundle FFmpeg or FFprobe. The existing renderer continues to discover and launch a compatible user-installed pair as separate processes. This avoids redistributing Cernan's GPL-enabled Homebrew build and its Homebrew-linked libraries, while preserving the app's existing media functionality for Macs that have a compatible pair installed. The app has no library-validation exception entitlement, and the tools are not loaded into the app process. Any future bundled-tool proposal needs a separate provenance, licensing, dependency-closure, and runtime qualification. Status: owner-approved and implemented in the Public build.
+
 ## 2026-09-20 - Assign recording-first candidates before refinement
 The recording-first workflow now uses Capture, Assign, Refine, and Finish. Captured candidates remain durable and can be assigned provisionally before refinement; assignment is still one-to-one, duplicate candidates remain available until the user deliberately discards them, and replacement still requires explicit comparison. Refine is limited to assigned candidates and follows canonical question order. The default two-second before/after In/Out context is preview-only until the candidate is refined and approved. Existing recording-first sessions are migrated in place: approved candidates retain their accepted boundaries, while candidates carrying only the old automatic default boundaries return to pending refinement. Legacy question-first sessions are unchanged. Status: approved and implemented in the current checkout.
 
