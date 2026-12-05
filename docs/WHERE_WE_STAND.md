@@ -1,7 +1,7 @@
 # Interview Studio
 
 Current version/build:
-- `0.2.0 (72)` from root VERSION and BUILD_NUMBER after the final packaged app build completed.
+- `0.5.1 (90)` from the authoritative root `VERSION` and `BUILD_NUMBER` files. Build 90 is the Stage 6F.4 Public candidate; existing build 89 remains available until owner acceptance.
 
 Overall status:
 - Phase 1 Assembly Studio is complete for its defined assembly-from-manifest scope as a working internal macOS app plus a shared core library and CLI.
@@ -19,9 +19,11 @@ What works now:
 - Dedicated Sequence and Issues windows reachable from both the main UI and the Window menu, with issue cards now surfacing question text, age context, and stable question keys.
 - Safer transition audio planning that prefers quiet seams or conservative fallback instead of leaking stray handle speech.
 - Verified structural profile contracts and the existing HDR smoke path; the renderer now uses a deterministic output-frame/audio-sample clock and rejects gross stream-duration drift. Actual profile-specific renders against owner media and playback/perceptual review remain open.
-- Build script that stages a testable macOS `.app` under a temporary `YearlyInterviewStudio-package-*` directory outside the checkout, bundles a complete `ffmpeg`/`ffprobe` pair when found on the host, records provenance, and includes a real app icon.
+- Local development build script that stages a testable macOS `.app` under a temporary `YearlyInterviewStudio-package-*` directory outside the checkout, may bundle a complete `ffmpeg`/`ffprobe` pair, records tool provenance, and includes a real app icon.
+- Public build script that compiles the clean committed source archive into a Release app, records source provenance, and omits host FFmpeg binaries and linked Homebrew libraries.
 - Runtime FFmpeg discovery checks each executable candidate for the required Phase 1 filters/codecs and presents an actionable warning if no installed pair is capable.
 - Phase 2 can import Finder recordings, review answer markers, optionally store on-device transcripts, create and provisionally assign recording-first answer candidates before question-ordered refinement, publish native answer clips, and write a package-backed manifest. Those paths still need real-media round-trip verification and workflow hardening.
+- The Stage 6F.4 Public build preserves Phase 1 and Phase 2 functionality and Apple Silicon-only support. It uses the centralized signing, notarization, verification, retention, and publication services. Public builds do not bundle FFmpeg or FFprobe; a compatible installed pair is required.
 
 What is partial:
 - The app UI now has a better review loop, but it is still a compact Phase 1 interface rather than a polished studio-grade workflow.
@@ -49,7 +51,7 @@ Known limitations and trust warnings:
 
 Setup/runtime requirements:
 - macOS 26 or newer, using the Swift 6.2 package manifest.
-- FFmpeg and FFprobe available either from the bundled app resources or from a compatible local installation. The renderer searches the bundle, explicit environment overrides, common Homebrew/MacPorts locations, and PATH candidates.
+- Public builds require a compatible FFmpeg/FFprobe pair installed on each Mac. Local development builds may bundle host tools. Runtime discovery checks the app bundle, explicit environment overrides, common Homebrew/MacPorts locations, and PATH candidates.
 - For local Codex verification, diagnostics/output should point to writable paths; successful runs now clean temp intermediates by default and only preserve diagnostics on failure or explicit opt-in.
 
 Important operational risks:
@@ -64,7 +66,7 @@ Recommended next priorities:
 - Add a broader metadata regression suite that checks more Plex-facing tags and chapter names across multiple sample exports.
 
 Most recent durable known-good anchor:
-- Last pre-Phase 2 verification pass (2026-05-07) with passing `rtk swift test --scratch-path /private/tmp/interview-studio-swiftpm`, passing opt-in renderer smoke test with Plex companion assertions, and a successful packaged app build reporting version `0.1.2 (3)`. This is historical evidence, not the current checkout's version.
+- Stage 6F.4 source tests on 2026-12-05: release SwiftPM suite passed 80 tests with one intentional renderer-smoke skip; the opt-in synthetic Phase 1 renderer smoke and synthetic Phase 2 recording-first publication/`ffprobe` check both passed. See [macOS Public build and delivery](MACOS_PUBLIC_DISTRIBUTION.md) for the current distribution contract.
 
 Current verification boundary:
-- The current checkout has a passing packaged app build, a launch smoke check, and a full SwiftPM suite with 36 tests passing and one intentional renderer-smoke skip. A real birthday-project source → candidate → publication → Phase 1 render round trip and owner playback/perceptual review remain open before this becomes a release or media-quality claim.
+- The automated media checks generated synthetic clips in temporary directories; they did not modify actual interview projects or recordings. Signed Public app qualification and owner runtime acceptance remain separate gates. Confirm FFmpeg/FFprobe availability and run a disposable-project smoke test on Jemison before accepting the replacement.

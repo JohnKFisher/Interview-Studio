@@ -348,7 +348,7 @@ private struct AboutView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Acknowledgments")
                     .font(.headline)
-                Text("FFmpeg and FFprobe may be bundled from the build host for local media inspection and rendering. FFmpeg is available under the GPL/LGPL terms described by its build; see the project’s ATTRIBUTIONS.md for provenance and distribution notes.")
+                Text("FFmpeg and FFprobe are required for media inspection and rendering. Local development builds may bundle host tools; Public builds do not. The license depends on the selected FFmpeg build; see the FFmpeg licensing information and the project’s ATTRIBUTIONS.md.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Link("FFmpeg licensing information", destination: ffmpegURL)
@@ -356,7 +356,7 @@ private struct AboutView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text("This is a host-specific local development build. Bundled tools, signing, and distribution status depend on how the app was built.")
+            Text("A compatible FFmpeg/FFprobe pair must be installed if this app build does not include host tools. Signing and distribution status depend on how the app was built.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

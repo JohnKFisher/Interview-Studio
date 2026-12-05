@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "category": "Public",
+  "artifact_kind": "app",
+  "expectations": {
+    "name": "Yearly Interview Studio",
+    "bundle_identifier": "com.jkfisher.yearlyinterviewstudio",
+    "marketing_version": "__MARKETING_VERSION__",
+    "build_number": "__BUILD_NUMBER__",
+    "architectures": {
+      "default": ["arm64"],
+      "overrides": {}
+    },
+    "signing": {
+      "identity_class": "developer_id_application",
+      "team_id": "5Y9T5WZ4J3",
+      "identity_prefix": "Developer ID Application: John Fisher",
+      "identity_sha1": "56ECF7A72ABB92141A38970934DDA7ECC188C5BB",
+      "hardened_runtime": true,
+      "secure_timestamp": true,
+      "sandbox": "forbidden",
+      "entitlements": {
+        "default": null,
+        "overrides": {}
+      }
+    },
+    "development_features": {
+      "enabled": false,
+      "attestation_path": "Contents/Resources/SidelarkBuildEvidence.json",
+      "attestation_sha256": "__ATTESTATION_SHA256__"
+    }
+  }
+}

@@ -67,7 +67,7 @@ jobs:
           OUTPUT_DIR: ${{ runner.temp }}/interview-studio-package
           BUILD_CONFIGURATION: release
           PRESERVE_BUILD_NUMBER: '1'
-          BUNDLE_HOST_TOOLS: '1'
+          BUNDLE_HOST_TOOLS: '0'
           SIGNING_IDENTITY: '-'
         run: |
           set -euo pipefail
@@ -78,8 +78,8 @@ jobs:
             echo "::error::Expected app bundle was not produced at $app"
             exit 1
           fi
-          if [[ ! -x "$app/Contents/Resources/BundledTools/ffmpeg" || ! -x "$app/Contents/Resources/BundledTools/ffprobe" ]]; then
-            echo "::error::The CI app is missing its bundled FFmpeg/FFprobe pair."
+          if [[ -e "$app/Contents/Resources/BundledTools/ffmpeg" || -e "$app/Contents/Resources/BundledTools/ffprobe" ]]; then
+            echo "::error::The CI app must not redistribute host FFmpeg/FFprobe binaries."
             exit 1
           fi
           codesign --verify --deep --strict "$app"

@@ -85,7 +85,7 @@ Requirements:
 
 - macOS 26 or newer
 - Swift toolchain compatible with `swift-tools-version: 6.2`
-- a compatible `ffmpeg`/`ffprobe` pair with `zscale`, `xfade`, `acrossfade`, `overlay`, and `libx265`; the app checks the bundled tools and other installed candidates until it finds a capable pair
+- a compatible `ffmpeg`/`ffprobe` pair with `zscale`, `xfade`, `acrossfade`, `overlay`, and the encoders needed by the selected profile; Public builds require these tools to be installed separately, while local development builds can bundle a host pair
 
 Build the app bundle:
 
@@ -127,25 +127,27 @@ The CLI expects the project folder to contain `final_manifest.json`. It prints p
 - `Sources/CLI` - CLI smoke-test entrypoint
 - `Tests/CoreTests` - focused tests for the shared core
 - `script/build_and_run.sh` - packaged app build/run helper
-- `script/package_release.sh` - release-only signed/notarized packaging helper
+- `scripts/build_public.py` - committed-source Public builder for the centralized signing and notarization services
+- `script/package_release.sh` - legacy self-notarizing packaging helper; not used for the Public lane
 - `.github/workflows/release.yml` - tag-triggered GitHub release build
+- `docs/MACOS_PUBLIC_DISTRIBUTION.md` - central Public build and delivery workflow
 - `docs/WHERE_WE_STAND.md` - plain-language current state
 - `docs/PHASE_2_PLAN.md` - current Clip Factory plan and checklist
 - `docs/DECISIONS.md` - decision log for durable project choices
 
 ## Notes On Packaging
 
-The packaged `.app` reads source-controlled version values from the root `VERSION` and `BUILD_NUMBER` files. Local `script/build_and_run.sh` builds use the next build number and normally copy a complete host `ffmpeg` / `ffprobe` pair when both tools are present. It writes tool provenance into the bundle and carries [ATTRIBUTIONS.md](ATTRIBUTIONS.md). The local signature is ad hoc; ad hoc signing is not distribution signing.
+The packaged `.app` reads source-controlled version values from the root `VERSION` and `BUILD_NUMBER` files. Local `script/build_and_run.sh` builds consume the next build number and may copy a complete host `ffmpeg` / `ffprobe` pair with provenance. The Public builder uses the already-committed build number, compiles a source archive from that commit, and does not include host FFmpeg binaries or their linked Homebrew libraries. Public delivery requires a compatible `ffmpeg`/`ffprobe` pair installed separately. The local signature is ad hoc; ad hoc signing is not distribution signing.
 
-`script/package_release.sh` remains an optional distribution-signing path. It builds with SwiftPM's release configuration under a temporary directory, preserves the checked-in build number, refuses ad hoc signing, applies a Developer ID Application signature with the hardened runtime and secure timestamp, verifies the signature, submits a ZIP to Apple's notary service, staples the returned ticket to the app, validates it, and creates a final ZIP. The normal GitHub CI path does not require this script or any signing secrets.
+`script/package_release.sh` is a legacy distribution-signing path. It uses its own Developer ID and notarytool credentials and is not part of the approved Public delivery workflow. Stage 6F Public builds use Cernan's centralized signing, notarization, verification, retention, and publication services.
 
-The GitHub CI workflow installs a compatible Homebrew `ffmpeg` / `ffprobe` pair on the arm64 `macos-26` runner, bundles both tools into the app, records their provenance, and verifies the resulting ZIP. The app therefore has the tools it needs when launched from that CI artifact. Local builds also use a complete host pair when one is available and otherwise fall back to runtime discovery. FFmpeg redistribution, corresponding-source obligations, and codec/patent review remain open considerations before broad public distribution.
+GitHub CI installs a compatible Homebrew `ffmpeg` / `ffprobe` pair for tests, but its app artifact deliberately omits those binaries. The app uses its existing runtime discovery to find a compatible installed pair. Local development builds may still include the host pair.
 
-The GitHub artifact is ad hoc signed but not Developer ID signed or notarized. It is a prerelease/developer preview, not a claim that the Phase 2 workflow or real-media owner acceptance is complete.
+The GitHub artifact is ad hoc signed but not Developer ID signed or notarized. It is a developer preview, not the Public distribution artifact or a claim that real-media owner acceptance is complete.
 
 ## GitHub Releases
 
-The CI workflow runs on pushes, pull requests, and manual dispatch. It uploads a release-configuration app ZIP as a short-lived GitHub Actions artifact. To additionally publish that artifact as an unsigned GitHub prerelease, make sure the tag commit contains the intended `BUILD_NUMBER`, then push a matching tag:
+The CI workflow runs on pushes, pull requests, and manual dispatch. It uploads a release-configuration app ZIP as a short-lived GitHub Actions artifact. A pushed matching `v*` tag additionally publishes an unsigned GitHub prerelease. Stage 6F does not create or push a tag, so its build and delivery cannot trigger that release job.
 
 ```bash
 git tag "v$(tr -d '[:space:]' < VERSION)"
@@ -154,19 +156,7 @@ git push origin "v$(tr -d '[:space:]' < VERSION)"
 
 The workflow rejects a tag whose version does not exactly match `VERSION`, refuses to overwrite an existing release, and publishes a GitHub prerelease with generated notes. It does not edit or commit `VERSION` or `BUILD_NUMBER`; reserve the intended build number in the release-preparation commit before tagging. No GitHub or Apple signing secrets are required for this CI path.
 
-The optional signed path still requires a Developer ID certificate and Apple notarization credentials. If that path is enabled later, create a protected GitHub environment named `release` and add these environment secrets:
-
-- `DEVELOPER_ID_APPLICATION_P12_BASE64` — base64 of a `.p12` containing the Developer ID Application certificate and its private key
-- `DEVELOPER_ID_APPLICATION_P12_PASSWORD` — password protecting that `.p12`
-- `APPLE_NOTARY_KEY_P8_BASE64` — base64 of the App Store Connect API key `.p8`
-- `APPLE_NOTARY_KEY_ID` — the API key ID
-- `APPLE_NOTARY_ISSUER_ID` — the issuer UUID
-
-The workflow imports the certificate into a temporary keychain, derives the Developer ID Application identity, signs inside-out with the hardened runtime, and deletes temporary signing material after the job. It uses the repository `GITHUB_TOKEN` only for release publication; no GitHub personal access token is required. Protecting the `release` environment with required reviewers is recommended.
-
-The certificate must be a Developer ID Application certificate for distribution outside the Mac App Store, not a Mac App Distribution or development certificate. The notarization key must be authorized for the notary service. Apple documents the [Developer ID signing requirements](https://developer.apple.com/developer-id/) and the [custom `notarytool` workflow](https://developer.apple.com/documentation/Security/customizing-the-notarization-workflow); GitHub documents [workflow permissions and release access](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
-
-The release workflow currently produces a signed and notarized ZIP, but it does not make the app self-contained until the FFmpeg distribution decision is resolved. This limitation is deliberate and should be closed before calling a release a turnkey install for other users.
+An explicitly authorized GitHub prerelease remains a separate unsigned developer-preview path. Public Homegrown Apps delivery follows [the centralized distribution workflow](docs/MACOS_PUBLIC_DISTRIBUTION.md) and retains the requirement for an installed compatible FFmpeg pair.
 
 ## AI Assistance
 
