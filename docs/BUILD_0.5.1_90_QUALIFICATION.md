@@ -1,6 +1,6 @@
 # Yearly Interview Studio 0.5.1 (90) Public qualification
 
-Status: technically qualified and published to Homegrown Apps; owner runtime acceptance and Jemison cross-Mac confirmation are pending.
+Status: artifact technically qualified and published to Homegrown Apps; Stage 6F.4 remains unaccepted after two Jemison cross-Mac confirmations failed at `app.unchanged`. Build 89 remains preserved for rollback.
 
 ## Artifact and provenance
 
@@ -37,7 +37,10 @@ Cernan's available Homebrew `ffmpeg-full` 9.1 reports GPLv3-or-later and enables
 - Published as `Yearly Interview Studio.app`; `homegrown_state: replaced_verified`; Cernan verification passed and iCloud upload was confirmed.
 - Homegrown's private-delivery verification returned `accepted_with_delivery_metadata_warning` for the policy's narrow outer-bundle FinderInfo exception. The original artifact and retained copy passed full strict verification.
 - Previous build 89 was preserved for rollback at `/Volumes/5TB External/Development/Builds/Homegrown Rollback/interview-studio/Yearly Interview Studio-build89-b3f67bba.app`. Keep it until owner acceptance.
-- Cross-Mac state remains `awaiting_remote_confirmation` until Jemison records it.
+- Cross-Mac state is `remote_check_failed`. Both attempts passed signature, notarization, Gatekeeper, content-integrity and prohibited-metadata checks, but failed `app.unchanged` with `Application filesystem changed during verification`.
+- The publisher's two saved Jemison results report the same eight permission normalizations from Cernan's inventory: outer app directory `755→700`; `Contents/CodeResources` `600→640`; `Contents/Info.plist` `644→640`; main executable `755→751`; `ATTRIBUTIONS.md`, `AppIcon.icns`, and `SidelarkBuildEvidence.json` each `644→640`; and `Contents/_CodeSignature/CodeResources` `600→640`. These are the explicitly tolerated group/other read/search changes seen across iCloud delivery. They do not explain `app.unchanged` by themselves: the verifier snapshot records entry set, file type, device, inode, size, `mtime_ns`, `ctime_ns`, and symlink target, but not permission bits.
+- The temporary verifier reports on Jemison contain only the generic `app.unchanged` failure; their temporary directories are not available from Cernan. Current evidence therefore does not identify which compared field changed. The verifier reads the delivered app and makes/removes FinderInfo only on its private temporary copy. A concurrent iCloud file-provider update or another external process is more plausible than an intentional verifier write, but neither is yet proven. If iCloud applies one of the observed mode changes during verification, its `ctime_ns` update could trip the stability check even though permission bits are not compared. Replacing build 89 under the same stable app name may be relevant if iCloud is still reconciling the package; Cernan's upload-complete status does not establish that Jemison's local package has stopped changing.
+- Do not rebuild, republish, change the FinderInfo/permission exceptions, or disable the stability check. The one-time diagnostic command in the investigation response instruments only the downloaded temporary verifier kit to print exact initial/final `app.unchanged` field differences; it does not alter the app or record another publication result. If it shows iCloud metadata changing during the scan, let Jemison finish syncing and retry the existing request. If the same changes occur with iCloud settled, investigate the precise writer before proposing a narrow fix. The verification policy remains intact.
 
 ## Owner acceptance
 

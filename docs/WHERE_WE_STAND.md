@@ -1,7 +1,7 @@
 # Interview Studio
 
 Current version/build:
-- `0.5.1 (90)` from the authoritative root `VERSION` and `BUILD_NUMBER` files. Stage 6F.4 Public build 90 is published as `Yearly Interview Studio.app` and passed Cernan publication verification. Owner runtime acceptance and Jemison cross-Mac confirmation remain pending; build 89 is preserved for rollback until acceptance.
+- `0.5.1 (90)` from the authoritative root `VERSION` and `BUILD_NUMBER` files. Stage 6F.4 Public build 90 is published and passed Cernan verification. Two Jemison confirmations failed only `app.unchanged`; the exact changed snapshot fields are under investigation. Build 89 remains preserved for rollback; Stage 6F.4 is unaccepted.
 
 Overall status:
 - Phase 1 Assembly Studio is complete for its defined assembly-from-manifest scope as a working internal macOS app plus a shared core library and CLI.
@@ -70,4 +70,4 @@ Most recent durable known-good anchor:
 - Stage 6F.4 build 90: release SwiftPM suite passed 80 tests with one intentional renderer-smoke skip; the opt-in synthetic Phase 1 renderer smoke and synthetic Phase 2 recording-first publication/`ffprobe` check both passed. The signed, stapled app passed centralized Public verification and Cernan Homegrown publication. The corresponding GitHub Actions run remains red on two test expectations also observed before this migration; see [BUILD_0.5.1_90_QUALIFICATION.md](BUILD_0.5.1_90_QUALIFICATION.md). See [macOS Public build and delivery](MACOS_PUBLIC_DISTRIBUTION.md) for the current distribution contract.
 
 Current verification boundary:
-- The automated media checks generated synthetic clips in temporary directories; they did not modify actual interview projects or recordings. Artifact verification and Cernan publication passed. Owner runtime acceptance remains outstanding: confirm FFmpeg/FFprobe availability and run a disposable-project smoke test on both Cernan and Jemison before accepting the replacement.
+- The automated media checks generated synthetic clips in temporary directories; they did not modify actual interview projects or recordings. Artifact verification and Cernan publication passed. Two Jemison runs passed content, signing, notarization, Gatekeeper, and metadata checks but failed the verifier's filesystem-stability check. See [BUILD_0.5.1_90_QUALIFICATION.md](BUILD_0.5.1_90_QUALIFICATION.md) for findings and the bounded diagnostic. Do not accept the replacement until cross-Mac confirmation and owner runtime testing pass.
