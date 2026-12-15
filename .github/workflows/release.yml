@@ -28,7 +28,7 @@ jobs:
       build_number: ${{ steps.package.outputs.build_number }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Validate version tag
         if: ${{ github.ref_type == 'tag' }}
